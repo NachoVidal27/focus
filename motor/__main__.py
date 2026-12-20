@@ -1,0 +1,120 @@
+﻿"""Arranque del motor:  uv run python -m motor --base RUTA/focus.db
+
+La app lo arranca asÃ­ y le habla por stdin/stdout (ver protocolo.py). Ã“rdenes que entiende:
+
+  {"cmd": "apps"}                                      -> {"evento": "apps", "apps": [{pid, nombre, sonando}]}
+  {"cmd": "iniciar", "clase_id": 3, "app": "Zoom.exe"} -> eventos "estado", "texto", "aviso", "progreso"
+     (en lugar de "app" puede ir "pid"; opcional "glosario": "tÃ©rminos de la materia")
+  {"cmd": "terminar"}                                  -> corta la captura y arranca la pasada post-clase
+  {"cmd": "salir"}
+
+Para probarlo a mano sin la app:  uv run python -m motor --base datos/prueba.db --crear-base
+y escribir las Ã³rdenes en la consola, una por lÃ­nea.
+"""
+import argparse
+import logging
+import time
+from pathlib import Path
+
+from . import protocolo
+from .audio import apps_con_audio, buscar_app
+from .base import Base, crear_base
+from .protocolo import emitir
+from .sesion import Sesion
+
+VERSION = 1
+RAIZ = Path(__file__).parent.parent
+log = logging.getLogger("motor")
+
+
+def borrar_audios_viejos(carpeta, horas=24):
+    """El audio de las clases se guarda solo 24 horas (decisiÃ³n de arquitectura)."""
+    limite = time.time() - horas * 3600
+    for wav in carpeta.glob("*.wav"):
+        if wav.stat().st_mtime < limite:
+            wav.unlink(missing_ok=True)
+            log.info("Borrado audio viejo: %s", wav.name)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--base", type=Path, required=True, help="archivo SQLite de Focus")
+    p.add_argument("--audio", type=Path, help="carpeta para los WAV (por defecto, 'audio' junto a la base)")
+    p.add_argument("--modelos", type=Path, default=RAIZ / "models")
+    p.add_argument("--dispositivo", default="GPU.0", help="GPU.0 = grÃ¡ficos Intel, CPU = procesador")
+    p.add_argument("--crear-base", action="store_true", help="solo desarrollo: crear las tablas sin la app")
+    a = p.parse_args()
+
+    protocolo.preparar()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s motor %(levelname)s %(message)s")
+    if a.crear_base:
+        crear_base(a.base)
+    carpeta_audio = a.audio or a.base.parent / "audio"
+    carpeta_audio.mkdir(parents=True, exist_ok=True)
+    borrar_audios_viejos(carpeta_audio)
+    base = Base(a.base)
+
+    def nueva_sesion(clase_id, **extra):
+        return Sesion(base, clase_id, carpeta_audio / f"clase-{clase_id}.wav", a.modelos, a.dispositivo, **extra)
+
+    # retomar las clases que quedaron a medias (por ejemplo, si se cerrÃ³ la app procesando)
+    cola = [nueva_sesion(clase_id) for clase_id, _ in base.pendientes()]
+    sesion = None
+
+    def siguiente():
+        nonlocal sesion
+        if (sesion is None or not sesion.is_alive()) and cola:
+            sesion = cola.pop(0)
+            sesion.start()
+
+    emitir("listo", version=VERSION, pendientes=[s.clase_id for s in cola])
+    siguiente()
+    for orden in protocolo.ordenes():
+        siguiente()
+        cmd = orden.get("cmd")
+        try:
+            if cmd == "apps":
+                emitir("apps", apps=[{"pid": pid, "nombre": n, "sonando": s}
+                                     for pid, (n, s) in apps_con_audio().items()])
+            elif cmd == "iniciar":
+                clase_id = orden.get("clase_id")
+                if sesion is not None and sesion.is_alive():
+                    emitir("error", clase_id=clase_id,
+                           mensaje="TodavÃ­a estoy procesando otra clase. EsperÃ¡ a que termine.")
+                elif not isinstance(clase_id, int) or not base.existe_clase(clase_id):
+                    emitir("error", mensaje=f"No existe la clase {clase_id}: la app tiene que crearla antes.")
+                else:
+                    if orden.get("pid"):
+                        import psutil
+                        pid, app = orden["pid"], psutil.Process(orden["pid"]).name()
+                    else:
+                        encontrada = buscar_app(orden.get("app") or "Zoom.exe")
+                        pid, app = encontrada if encontrada else (None, None)
+                    if pid is None:
+                        emitir("error", clase_id=clase_id,
+                               mensaje=f"No encontrÃ© {orden.get('app') or 'Zoom'} abierto.")
+                    else:
+                        sesion = nueva_sesion(clase_id, pid=pid, app=app, glosario=orden.get("glosario"))
+                        sesion.start()
+            elif cmd == "terminar":
+                if sesion is not None and sesion.grabando:
+                    sesion.parar.set()
+                else:
+                    emitir("error", mensaje="No hay ninguna clase grabÃ¡ndose.")
+            elif cmd == "salir":
+                break
+            else:
+                emitir("error", mensaje=f"Orden desconocida: {cmd}")
+        except Exception as e:
+            log.exception("FallÃ³ la orden %s", cmd)
+            emitir("error", mensaje=str(e))
+
+    # La app cerrÃ³ el canal: si se estaba grabando, se corta. Lo que falte se retoma la prÃ³xima vez.
+    if sesion is not None and sesion.grabando:
+        sesion.parar.set()
+        sesion.audio_cerrado.wait(timeout=10)  # que el WAV quede bien cerrado antes de salir
+    log.info("Motor terminado")
+
+
+if __name__ == "__main__":
+    main()

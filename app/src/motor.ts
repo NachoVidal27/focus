@@ -1,0 +1,26 @@
+// Puente con el motor de Python (decisión 0003). La parte Rust reenvía cada línea JSON que escribe el
+// motor como un evento "motor", y manda nuestras órdenes al stdin del motor con el comando motor_enviar.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export type AppConAudio = { pid: number; nombre: string; sonando: boolean };
+
+export type EventoMotor =
+  | { evento: "listo"; version: number; pendientes: number[] }
+  | { evento: "apps"; apps: AppConAudio[] }
+  | { evento: "estado"; clase_id: number; estado: "cargando" | "grabando" | "procesando" | "lista"; app?: string; segmentos?: number }
+  | { evento: "texto"; clase_id: number; inicio_s: number; texto: string }
+  | { evento: "aviso"; clase_id: number; tipo: "silencio"; activo: boolean }
+  | { evento: "progreso"; clase_id: number; porcentaje: number }
+  | { evento: "error"; clase_id?: number; mensaje: string }
+  | { evento: "motor_cerrado" };
+
+export type OrdenMotor =
+  | { cmd: "apps" }
+  | { cmd: "iniciar"; clase_id: number; app?: string; pid?: number; glosario?: string }
+  | { cmd: "terminar" };
+
+export const enviar = (orden: OrdenMotor) => invoke<void>("motor_enviar", { orden });
+
+export const escucharMotor = (alRecibir: (e: EventoMotor) => void) =>
+  listen<EventoMotor>("motor", (e) => alRecibir(e.payload));

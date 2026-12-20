@@ -1,0 +1,299 @@
+"""Piezas de audio de Focus: elegir la app, capturarla, cortar en silencios y transcribir.
+
+Las usan el motor (python -m motor, que maneja la app) y el script de prueba en_vivo.py.
+
+Cómo fluye el audio en vivo (cada pieza es una clase):
+  Captura (WASAPI por proceso, 48 kHz estéreo)
+    -> Conversor (16 kHz mono, lo que espera Whisper)
+    -> Cortador (Silero VAD: arma tramos de habla cortados en silencios, de menos de 30 s)
+    -> Transcriptor (Whisper con OpenVINO en la Iris Xe)
+Escucha junta las tres primeras y además guarda el audio en un WAV.
+"""
+import queue
+import time
+import wave
+
+import numpy as np
+
+HZ = 16000            # Whisper trabaja con audio mono a 16.000 muestras por segundo
+HZ_CAPTURA = 48000    # ProcTap siempre entrega 48 kHz, estéreo, float32
+
+
+# ---------------------------------------------------------------- elegir la app
+
+def proceso_raiz(proceso):
+    """Sube por los procesos "padre" mientras tengan el mismo nombre.
+
+    Chrome, Discord y otras apps reparten el trabajo en muchos procesos hijos, y el audio suele
+    salir de uno de ellos. Si capturamos el proceso raíz con su árbol completo, entra todo.
+    """
+    import psutil
+
+    try:
+        while (padre := proceso.parent()) is not None and padre.name().lower() == proceso.name().lower():
+            proceso = padre
+    except psutil.Error:
+        pass
+    return proceso
+
+
+def apps_con_audio():
+    """Apps que tienen una sesión de audio abierta en Windows (lo que se ve en el Mezclador de volumen).
+
+    Devuelve {pid raíz: (nombre, sonando_ahora)}.
+    """
+    from pycaw.pycaw import AudioUtilities
+
+    apps = {}
+    for sesion in AudioUtilities.GetAllSessions():
+        if sesion.Process is None:  # "Sonidos del sistema" no tiene proceso
+            continue
+        raiz = proceso_raiz(sesion.Process)
+        nombre, sonando = apps.get(raiz.pid, (raiz.name(), False))
+        apps[raiz.pid] = (nombre, sonando or sesion.State == 1)  # 1 = sesión activa
+    return apps
+
+
+def buscar_app(nombre):
+    """PID raíz de la app con ese nombre (con o sin .exe), aunque todavía no esté sonando."""
+    import psutil
+
+    buscado = nombre.lower().removesuffix(".exe") + ".exe"
+    for proceso in psutil.process_iter(["name"]):
+        if (proceso.info["name"] or "").lower() == buscado:
+            raiz = proceso_raiz(proceso)
+            return raiz.pid, raiz.name()
+    return None
+
+
+# ---------------------------------------------------------------- piezas del flujo
+
+class Captura:
+    """Graba solo lo que suena en una app (y sus procesos hijos), con WASAPI "loopback por proceso".
+
+    ProcTap entrega trocitos de ~10 ms desde un hilo propio. Los guardamos en una cola sin límite:
+    mientras Whisper trabaja, el audio se acumula en la cola en vez de perderse.
+    """
+
+    def __init__(self, pid):
+        from proctap import ProcessAudioCapture
+
+        self.cola = queue.Queue()
+        self.tap = ProcessAudioCapture(pid, on_data=lambda pcm, _frames: self.cola.put(pcm))
+
+    def iniciar(self):
+        self.tap.start()
+
+    def leer_todo(self):
+        """Devuelve todo el audio recibido desde la última llamada (48 kHz estéreo), o None."""
+        partes = []
+        while True:
+            try:
+                partes.append(self.cola.get_nowait())
+            except queue.Empty:
+                break
+        if not partes:
+            return None
+        return np.frombuffer(b"".join(partes), dtype=np.float32).reshape(-1, 2)
+
+    def cerrar(self):
+        self.tap.close()
+
+
+class Conversor:
+    """Pasa de 48 kHz estéreo a 16 kHz mono.
+
+    Mezcla los dos canales y se queda con 1 de cada 3 muestras. Antes aplica un filtro pasabajos
+    (si no, los agudos "se doblan" y suenan como ruido). El filtro guarda su estado entre trocitos
+    para que no aparezcan saltos en las uniones.
+    """
+
+    def __init__(self):
+        from scipy.signal import firwin
+
+        self.filtro = firwin(97, 7500, fs=HZ_CAPTURA)
+        self.estado = np.zeros(len(self.filtro) - 1)
+        self.fase = 0  # cuántas muestras saltear para seguir tomando "1 de cada 3" sin cortes
+
+    def convertir(self, estereo):
+        from scipy.signal import lfilter
+
+        mono = estereo.mean(axis=1)
+        filtrado, self.estado = lfilter(self.filtro, 1.0, mono, zi=self.estado)
+        salida = filtrado[self.fase::3]
+        self.fase = (self.fase - len(mono)) % 3
+        return salida.astype(np.float32)
+
+
+class Cortador:
+    """Junta el audio y lo entrega en tramos de habla cortados en silencios (decisión 0001).
+
+    Cada medio segundo corre Silero VAD sobre lo pendiente. Un tramo sale cuando:
+      - la voz ya terminó y lleva un silencio largo (fin de una idea), o
+      - hay al menos MIN_TRAMO_S de voz cerrada (para no esperar demasiado), o
+      - se llegó a MAX_TRAMO_S (Whisper mira ventanas de 30 s; pasarse le hace perder texto).
+    """
+
+    MAX_TRAMO_S = 28
+    MIN_TRAMO_S = 6        # tramos más cortos que esto le dan a Whisper poco contexto
+    SILENCIO_CIERRE_S = 0.8  # pausa que cierra una frase
+    SILENCIO_LARGO_S = 1.5   # pausa que justifica mandar un tramo corto
+    CADA_S = 0.5
+
+    def __init__(self):
+        from faster_whisper.vad import VadOptions
+
+        self.opciones = VadOptions(
+            max_speech_duration_s=self.MAX_TRAMO_S, min_silence_duration_ms=500, speech_pad_ms=200)
+        self.pendiente = np.zeros(0, dtype=np.float32)
+        self.inicio = 0          # posición absoluta (en muestras) de pendiente[0]
+        self.sin_revisar = 0
+
+    def agregar(self, audio):
+        self.pendiente = np.concatenate([self.pendiente, audio])
+        self.sin_revisar += len(audio)
+
+    def tramos_listos(self, final=False):
+        """Devuelve [(segundo de inicio, segundo de fin, audio)] listos para transcribir."""
+        if not final and self.sin_revisar < self.CADA_S * HZ:
+            return []
+        self.sin_revisar = 0
+        from faster_whisper.vad import get_speech_timestamps
+
+        total = len(self.pendiente)
+        voz = get_speech_timestamps(self.pendiente, self.opciones)
+        if not voz:
+            if not final and total > 2 * HZ:  # sin voz: descartar, guardando un poquito por si arranca
+                self._descartar(total - HZ // 2)
+            return []
+
+        if final:
+            cerrados = voz
+        else:
+            cerrados = [v for v in voz if total - v["end"] >= self.SILENCIO_CIERRE_S * HZ]
+            # habla sin pausas: el VAD la parte cada MAX_TRAMO_S, y lo partido ya se puede mandar
+            if not cerrados and total - voz[0]["start"] >= self.MAX_TRAMO_S * HZ:
+                cerrados = voz[:-1] or [{"start": voz[0]["start"], "end": voz[0]["start"] + self.MAX_TRAMO_S * HZ}]
+        if not cerrados:
+            return []
+
+        # agrupar frases seguidas en tramos de hasta MAX_TRAMO_S
+        grupos = []
+        for v in cerrados:
+            if grupos and v["end"] - grupos[-1][0] <= self.MAX_TRAMO_S * HZ:
+                grupos[-1][1] = v["end"]
+            else:
+                grupos.append([v["start"], v["end"]])
+
+        if not final:
+            silencio = total - grupos[-1][1]
+            corto = grupos[-1][1] - grupos[-1][0] < self.MIN_TRAMO_S * HZ
+            if corto and silencio < self.SILENCIO_LARGO_S * HZ and len(grupos) == 1:
+                return []  # frase corta y la pausa fue breve: esperar a que siga hablando
+
+        listos = [((self.inicio + a) / HZ, (self.inicio + b) / HZ, self.pendiente[a:b]) for a, b in grupos]
+        self._descartar(grupos[-1][1])
+        return listos
+
+    def _descartar(self, hasta):
+        self.pendiente = self.pendiente[hasta:]
+        self.inicio += hasta
+
+
+class Transcriptor:
+    """Whisper con OpenVINO (decisión 0001): small en vivo, en la Iris Xe ("GPU.0")."""
+
+    def __init__(self, carpeta, dispositivo, glosario=None):
+        import openvino_genai
+
+        t = time.perf_counter()
+        self.modelo = openvino_genai.WhisperPipeline(str(carpeta), dispositivo)
+        self.carga_s = time.perf_counter() - t
+        # El glosario se le pasa a Whisper como "texto previo": así reconoce mejor siglas y nombres.
+        self.glosario = glosario
+
+    def transcribir(self, audio):
+        extra = {"initial_prompt": self.glosario} if self.glosario else {}
+        r = self.modelo.generate(audio, language="<|es|>", task="transcribe", return_timestamps=True, **extra)
+        return [(c.start_ts, c.text.strip()) for c in r.chunks if c.text.strip()]
+
+
+class Escucha:
+    """Captura una app y va entregando tramos de habla listos para Whisper.
+
+    Llamar a paso() seguido (por ejemplo, cada 50 ms). Cada llamada:
+      - junta el audio nuevo y lo pasa a 16 kHz mono,
+      - si la app no mandó nada, rellena con silencio para que los minutos sigan al reloj,
+      - lo guarda en el WAV y lo pasa al Cortador,
+      - devuelve los tramos listos para transcribir.
+    """
+
+    SILENCIO_AVISO_S = 15
+
+    def __init__(self, pid, ruta_wav):
+        self.captura, self.conversor, self.cortador = Captura(pid), Conversor(), Cortador()
+        self.wav = wave.open(str(ruta_wav), "wb")
+        self.wav.setnchannels(1)
+        self.wav.setsampwidth(2)
+        self.wav.setframerate(HZ)
+        self.recibidas = 0
+        self.callada = False  # True mientras la app lleva SILENCIO_AVISO_S sin sonar
+        self.t0 = None
+
+    def iniciar(self):
+        self.captura.iniciar()
+        self.t0 = time.monotonic()
+
+    @property
+    def segundos(self):
+        return self.recibidas / HZ
+
+    def paso(self):
+        estereo = self.captura.leer_todo()
+        audio = self.conversor.convertir(estereo) if estereo is not None else np.zeros(0, np.float32)
+        faltan = int((time.monotonic() - self.t0) * HZ) - self.recibidas - len(audio)
+        if faltan > HZ // 4:
+            audio = np.concatenate([audio, np.zeros(faltan, np.float32)])
+        if len(audio):
+            self.recibidas += len(audio)
+            self.wav.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+            self.cortador.agregar(audio)
+
+        ultimos = self.cortador.pendiente[-self.SILENCIO_AVISO_S * HZ:]
+        if self.recibidas > self.SILENCIO_AVISO_S * HZ and not self.callada:
+            self.callada = bool(np.abs(ultimos).max(initial=0) < 1e-4)
+        elif self.callada:
+            self.callada = bool(np.abs(ultimos[-HZ:]).max(initial=0) < 1e-4)
+        return self.cortador.tramos_listos()
+
+    def terminar(self):
+        """Corta la captura, cierra el WAV y devuelve lo que quedaba pendiente."""
+        self.captura.cerrar()
+        self.wav.close()
+        return self.cortador.tramos_listos(final=True)
+
+
+# ---------------------------------------------------------------- pasada post-clase
+
+def leer_wav(ruta):
+    """Lee un WAV de 16 kHz mono. Si quedó sin cerrar (la app se cerró de golpe), lee lo que haya igual."""
+    with wave.open(str(ruta), "rb") as w:
+        datos = w.readframes(w.getnframes())
+    if not datos:  # cabecera sin actualizar: el audio está ahí, después de los 44 bytes de cabecera
+        datos = ruta.read_bytes()[44:]
+        datos = datos[: len(datos) // 2 * 2]
+    return np.frombuffer(datos, dtype=np.int16).astype(np.float32) / 32768
+
+
+def cortar_en_silencios(audio, maximo_s=28):
+    """Divide una grabación completa en tramos de habla de menos de 30 s (decisión 0001)."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    opciones = VadOptions(max_speech_duration_s=maximo_s, min_silence_duration_ms=500, speech_pad_ms=200)
+    tramos = []
+    for h in get_speech_timestamps(audio, opciones):
+        if tramos and h["end"] - tramos[-1][0] <= maximo_s * HZ:
+            tramos[-1][1] = h["end"]
+        else:
+            tramos.append([h["start"], h["end"]])
+    return [(inicio / HZ, audio[inicio:fin]) for inicio, fin in tramos]
