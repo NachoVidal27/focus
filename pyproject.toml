@@ -1,0 +1,16 @@
+[project]
+name = "focus-prueba-transcripcion"
+version = "0.1.0"
+description = "Prueba local de transcripción con Whisper: OpenVINO y faster-whisper"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "openvino-genai==2026.5.1.0",
+    "faster-whisper==1.2.1",
+    "nvidia-cublas-cu12==12.9.2.10; sys_platform == 'win32'",
+    "nvidia-cudnn-cu12==9.29.0.40; sys_platform == 'win32'",
+    "psutil",
+    "jiwer",
+]
+
+[tool.uv]
+package = false
