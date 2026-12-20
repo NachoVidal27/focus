@@ -1,6 +1,6 @@
 # 0001 · Transcripción local: motor y modelos
 
-- **Estado:** en curso. Velocidad y memoria medidas; falta la precisión con el texto corregido a mano.
+- **Estado:** decidido el 2026-12-20.
 - **Fecha:** 2026-12-18
 - **Decide:** Nacho
 
@@ -60,12 +60,39 @@ Lectura:
 
 ## Precisión
 
-Pendiente de que Nacho corrija a mano `datos/referencia.txt`. Después se calcula con `uv run prueba.py precision`.
+Nacho escuchó el fragmento y corrigió el texto a mano; las correcciones fueron mínimas. La precisión es el porcentaje de palabras correctas (1 − WER) y se calculó con `uv run prueba.py precision`.
+
+| Configuración (con VAD) | Precisión | Palabras cambiadas | Omitidas | Agregadas |
+|---|---|---|---|---|
+| Grande, OpenVINO, Iris Xe | **99,3%** | 3 | 0 | 2 |
+| Grande, OpenVINO, procesador | 99,2% | 4 | 0 | 2 |
+| Grande, faster-whisper, MX450 | **98,5%** | 6 | 2 | 3 |
+| Grande, faster-whisper, procesador | 98,2% | 9 | 2 | 2 |
+| Chico, faster-whisper, procesador | 88,5% | 31 | 26 | 25 |
+| Chico, faster-whisper, MX450 | 87,9% | 32 | 37 | 17 |
+| Chico, OpenVINO, procesador | 86,2% | 35 | 54 | 9 |
+| Chico, OpenVINO, Iris Xe | 85,4% | 37 | 54 | 13 |
+
+Sin VAD, el modelo grande cae a entre 86% y 89%, porque pierde los tramos de las pausas.
+
+**El modelo grande supera la meta del 95% con los dos motores**, aun con ruido de fondo e interrupciones. Nacho dio la prueba por válida.
 
 Para el cálculo se ignoran mayúsculas y puntuación, pero se conservan las tildes. El texto de partida fue el del modelo grande con OpenVINO, lo que puede favorecerlo un poco si se escapa algún error.
 
-## Opciones para decidir (cuando esté la precisión)
+## Opciones para decidir
 
 1. **OpenVINO en la Iris Xe.** Sirve en casi cualquier notebook con gráficos Intel, que es lo más común entre estudiantes. Comparte memoria y gráficos con Zoom.
 2. **faster-whisper en la MX450.** Deja libre la Iris Xe para Zoom, pero solo sirve en equipos con NVIDIA. Además suma unos 1,2 GB de librerías de NVIDIA, que son gratuitas pero no de código abierto, así que habría que revisar sus condiciones antes de distribuirlas con la app.
 3. **Elegir el motor según el equipo:** NVIDIA si hay, Intel si no, y procesador como último recurso. Es la opción más robusta para testers, pero implica mantener dos motores.
+
+**Pendiente sobre el modelo chico:** con 85% a 88%, sirve para la transcripción en vivo (preguntas y detección de fechas), pero no para los resúmenes. Esos siempre usan el modelo grande post-clase.
+
+## Decisión
+
+Se usa **OpenVINO** como motor, con las dos pasadas del plan original:
+
+- **En vivo** (preguntas y seguimiento de los temas de la clase): **Whisper small** en la Iris Xe. Es rápido (13 veces tiempo real) y usa poco CPU (13%), así que no compite con Zoom.
+- **Post-clase** (resúmenes): **Whisper large-v3-turbo** en la Iris Xe, el más preciso (99,3%).
+- **Siempre** se corta el audio en los silencios (VAD) antes de transcribir.
+
+**Por qué OpenVINO y no faster-whisper:** la precisión es equivalente, pero OpenVINO funciona en cualquier notebook con gráficos Intel y no necesita las librerías de NVIDIA, que no son de código abierto. La MX450 queda como posible mejora a futuro.
