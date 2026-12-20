@@ -1,0 +1,11 @@
+# Entorno de Python y modelos (pesados, se regeneran)
+.venv/
+__pycache__/
+models/
+
+# Audio de clases y transcripciones: nunca se suben
+/datos/
+*.mp4
+*.m4a
+*.mp3
+*.wav
