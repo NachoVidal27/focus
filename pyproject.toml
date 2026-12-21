@@ -12,6 +12,8 @@ dependencies = [
     "jiwer",
     "proc-tap==1.1.1",
     "pycaw==20260927",
+    "anthropic>=2.24.0",
+    "keyring>=25.7.0",
 ]
 
 [tool.uv]

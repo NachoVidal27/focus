@@ -1,5 +1,5 @@
 // Lectura de la base SQLite desde la ventana (decisión 0003).
-// La app solo ESCRIBE la tabla clases; transcripciones y segmentos los escribe el motor.
+// La app solo ESCRIBE las tablas clases y ajustes; todas las demás las escribe el motor.
 import Database from "@tauri-apps/plugin-sql";
 
 let conexion: Promise<Database> | null = null;
@@ -42,9 +42,14 @@ export async function terminarClase(id: number) {
   await (await base()).execute("UPDATE clases SET fin = $1 WHERE id = $2", [ahora(), id]);
 }
 
-/** Si el motor no pudo arrancar la clase (por ejemplo, Zoom no estaba abierto), no queda registro. */
+/** Si el motor no pudo arrancar la clase (por ejemplo, Zoom no estaba abierto), no queda registro.
+ *  Si ya había empezado a grabar NO se borra: se perdería la transcripción por un error posterior. */
 export async function borrarClase(id: number) {
-  await (await base()).execute("DELETE FROM clases WHERE id = $1", [id]);
+  await (await base()).execute(
+    `DELETE FROM clases WHERE id = $1
+        AND NOT EXISTS (SELECT 1 FROM transcripciones WHERE clase_id = $1 AND audio IS NOT NULL)`,
+    [id],
+  );
 }
 
 export async function listarClases(): Promise<Clase[]> {
@@ -64,5 +69,59 @@ export async function segmentos(claseId: number): Promise<Segmento[]> {
                                   THEN 'final' ELSE 'vivo' END)
       ORDER BY inicio_s`,
     [claseId],
+  );
+}
+
+// ---------- resúmenes y gasto (decisión 0004) ----------
+
+export type Resumen = {
+  estado: "procesando" | "en_lote" | "listo" | "frenado" | "error";
+  error: string | null;
+  actualizado: string;
+  usd: number; // lo que costó en total, contando reintentos
+};
+
+export type Tema = {
+  id: number;
+  inicio_s: number;
+  titulo: string;
+  es_contenido: number;
+  resumen: { idea_central: string; puntos: { texto: string; ejemplo: string; inicio_s: number }[] } | null;
+  error: string | null;
+};
+
+export async function resumenDe(claseId: number): Promise<{ resumen: Resumen | null; temas: Tema[] }> {
+  const db = await base();
+  const [resumen] = await db.select<Resumen[]>(
+    `SELECT estado, error, actualizado,
+            (SELECT coalesce(sum(usd), 0.0) FROM gastos WHERE clase_id = $1) AS usd
+       FROM resumenes WHERE clase_id = $1`,
+    [claseId],
+  );
+  const temas = await db.select<(Omit<Tema, "resumen"> & { resumen: string | null })[]>(
+    "SELECT id, inicio_s, titulo, es_contenido, resumen, error FROM temas WHERE clase_id = $1 ORDER BY inicio_s",
+    [claseId],
+  );
+  return { resumen: resumen ?? null, temas: temas.map((t) => ({ ...t, resumen: t.resumen && JSON.parse(t.resumen) })) };
+}
+
+export type Gasto = { gastado: number; reservado: number; tope: number };
+
+const TOPE_USD = 5; // si el usuario no eligió otro (el motor usa el mismo valor en base.py)
+
+export async function gastoDelMes(): Promise<Gasto> {
+  const [g] = await (await base()).select<{ gastado: number; reservado: number; tope: string | null }[]>(
+    `SELECT (SELECT coalesce(sum(usd), 0.0) FROM gastos WHERE substr(fecha, 1, 7) = $1) AS gastado,
+            (SELECT coalesce(sum(estimado_usd), 0.0) FROM lotes WHERE estado != 'cerrado') AS reservado,
+            (SELECT valor FROM ajustes WHERE clave = 'tope_usd') AS tope`,
+    [ahora().slice(0, 7)],
+  );
+  return { gastado: g.gastado, reservado: g.reservado, tope: g.tope === null ? TOPE_USD : Number(g.tope) };
+}
+
+export async function guardarTope(usd: number) {
+  await (await base()).execute(
+    "INSERT INTO ajustes (clave, valor) VALUES ('tope_usd', $1) ON CONFLICT (clave) DO UPDATE SET valor = excluded.valor",
+    [String(usd)],
   );
 }

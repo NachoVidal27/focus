@@ -1,15 +1,19 @@
 """Acceso del motor a la base SQLite (decisión 0003).
 
-El motor solo ESCRIBE sus tablas: transcripciones y segmentos. La tabla clases la escribe la app.
+El motor solo ESCRIBE sus tablas: transcripciones, segmentos, resumenes, temas, lotes y gastos.
+Las tablas clases y ajustes las escribe la app.
 La estructura (db/migraciones) la aplica la app al arrancar; el motor solo se conecta.
 """
+import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 MIGRACIONES = Path(__file__).parent.parent / "db" / "migraciones"
-TABLAS = {"clases", "transcripciones", "segmentos"}
+TABLAS = {"clases", "transcripciones", "segmentos", "ajustes", "resumenes", "temas", "lotes", "gastos"}
+TOPE_USD = 5.0  # tope mensual si el usuario no eligió otro (la app usa el mismo valor en base.ts)
 
 
 def ahora():
@@ -27,7 +31,7 @@ def crear_base(ruta):
 
 class Base:
     def __init__(self, ruta):
-        # isolation_level=None: cada orden se guarda al instante, salvo dentro de "with self._tx()"
+        # isolation_level=None: cada orden se guarda al instante, salvo dentro de "with self._todo_o_nada()"
         self.con = sqlite3.connect(ruta, check_same_thread=False, isolation_level=None)
         self.con.row_factory = sqlite3.Row
         self.candado = threading.Lock()
@@ -39,6 +43,26 @@ class Base:
         if faltan := TABLAS - hay:
             raise RuntimeError(f"A la base le faltan tablas ({', '.join(sorted(faltan))}). "
                                "Las crea la app al arrancar; en desarrollo usá --crear-base.")
+
+    @contextmanager
+    def _todo_o_nada(self):
+        """Varias escrituras juntas: si una falla, no queda ninguna."""
+        with self.candado:
+            self.con.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                self.con.execute("COMMIT")
+            except Exception:
+                self.con.execute("ROLLBACK")
+                raise
+
+    def _filas(self, sql, *datos):
+        with self.candado:
+            return self.con.execute(sql, datos).fetchall()
+
+    def _guardar(self, sql, *datos):
+        with self.candado:
+            self.con.execute(sql, datos)
 
     def existe_clase(self, clase_id):
         with self.candado:
@@ -66,17 +90,11 @@ class Base:
 
     def reemplazar_final(self, clase_id, filas):
         """Guarda la transcripción final de una vez: o queda toda, o no queda nada."""
-        with self.candado:
-            self.con.execute("BEGIN")
-            try:
-                self.con.execute("DELETE FROM segmentos WHERE clase_id = ? AND pasada = 'final'", (clase_id,))
-                self.con.executemany(
-                    "INSERT INTO segmentos (clase_id, pasada, inicio_s, texto) VALUES (?, 'final', ?, ?)",
-                    [(clase_id, s, t) for s, t in filas])
-                self.con.execute("COMMIT")
-            except Exception:
-                self.con.execute("ROLLBACK")
-                raise
+        with self._todo_o_nada():
+            self.con.execute("DELETE FROM segmentos WHERE clase_id = ? AND pasada = 'final'", (clase_id,))
+            self.con.executemany(
+                "INSERT INTO segmentos (clase_id, pasada, inicio_s, texto) VALUES (?, 'final', ?, ?)",
+                [(clase_id, s, t) for s, t in filas])
 
     def pendientes(self):
         """Clases sin transcripción final que todavía tienen el audio: la app se cerró grabando o
@@ -86,3 +104,81 @@ class Base:
                 "SELECT clase_id, audio FROM transcripciones WHERE estado IN ('grabando', 'procesando', 'error')"
             ).fetchall()
         return [(f["clase_id"], Path(f["audio"])) for f in filas if f["audio"] and Path(f["audio"]).exists()]
+
+    # ---------- resúmenes (decisión 0004) ----------
+
+    def materia(self, clase_id):
+        return self._filas("SELECT materia FROM clases WHERE id = ?", clase_id)[0]["materia"]
+
+    def transcripcion_final(self, clase_id):
+        return [(f["inicio_s"], f["texto"]) for f in self._filas(
+            "SELECT inicio_s, texto FROM segmentos WHERE clase_id = ? AND pasada = 'final' ORDER BY inicio_s, id",
+            clase_id)]
+
+    def estado_resumen(self, clase_id, modo, estado, error=None):
+        self._guardar(
+            """INSERT INTO resumenes (clase_id, modo, estado, error, actualizado) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (clase_id) DO UPDATE SET modo = excluded.modo, estado = excluded.estado,
+                 error = excluded.error, actualizado = excluded.actualizado""",
+            clase_id, modo, estado, error, ahora())
+
+    def resumenes_interrumpidos(self):
+        return [(f["clase_id"], f["modo"]) for f in self._filas(
+            "SELECT clase_id, modo FROM resumenes WHERE estado = 'procesando'")]
+
+    def temas(self, clase_id):
+        return self._filas("SELECT * FROM temas WHERE clase_id = ? ORDER BY inicio_s", clase_id)
+
+    def guardar_temas(self, clase_id, temas):
+        with self._todo_o_nada():
+            self.con.executemany(
+                "INSERT INTO temas (clase_id, inicio_s, fin_s, titulo, es_contenido) VALUES (?, ?, ?, ?, ?)",
+                [(clase_id, t["inicio_s"], t["fin_s"], t["titulo"], t["es_contenido"]) for t in temas])
+
+    def guardar_resumen(self, tema_id, resumen):
+        self._guardar("UPDATE temas SET resumen = ?, error = NULL WHERE id = ?",
+                      json.dumps(resumen, ensure_ascii=False), tema_id)
+
+    def fallar_tema(self, tema_id, error):
+        self._guardar("UPDATE temas SET error = ? WHERE id = ?", error, tema_id)
+
+    # ---------- lotes y gasto ----------
+
+    _GASTO = """INSERT INTO gastos (fecha, clase_id, uso, modelo, tokens_entrada, tokens_salida, usd)
+                VALUES (?, ?, ?, ?, ?, ?, ?)"""
+
+    def anotar_gasto(self, clase_id, uso, modelo, entrada, salida, usd):
+        self._guardar(self._GASTO, ahora(), clase_id, uso, modelo, entrada, salida, usd)
+
+    def abrir_lote(self, lote_id, clase_id, estimado_usd):
+        self._guardar("INSERT INTO lotes (id, clase_id, estado, estimado_usd, creado) VALUES (?, ?, 'abierto', ?, ?)",
+                      lote_id, clase_id, estimado_usd, ahora())
+
+    def lotes_abiertos(self, clase_id=None):
+        """Sin clase: todos los que falta ir a buscar (también los cancelados, por su costo)."""
+        if clase_id is None:
+            return self._filas("SELECT * FROM lotes WHERE estado != 'cerrado'")
+        return self._filas("SELECT * FROM lotes WHERE estado = 'abierto' AND clase_id = ?", clase_id)
+
+    def marcar_lote(self, lote_id, estado):
+        self._guardar("UPDATE lotes SET estado = ? WHERE id = ?", estado, lote_id)
+
+    def cerrar_lote(self, lote_id, clase_id, cobros):
+        """Cierra el lote y anota su costo a la vez, para no contarlo dos veces ni perderlo."""
+        with self._todo_o_nada():
+            self.con.execute("UPDATE lotes SET estado = 'cerrado' WHERE id = ?", (lote_id,))
+            self.con.executemany(self._GASTO, [(ahora(), clase_id, "resumen", *c) for c in cobros])
+
+    def tope_usd(self):
+        filas = self._filas("SELECT valor FROM ajustes WHERE clave = 'tope_usd'")
+        return float(filas[0]["valor"]) if filas else TOPE_USD
+
+    def gasto_de_clase(self, clase_id):
+        return self._filas("SELECT coalesce(sum(usd), 0) AS total FROM gastos WHERE clase_id = ?", clase_id)[0]["total"]
+
+    def gasto_del_mes(self):
+        """Lo gastado este mes más lo reservado por lotes que todavía no contestaron."""
+        return self._filas(
+            """SELECT (SELECT coalesce(sum(usd), 0) FROM gastos WHERE substr(fecha, 1, 7) = ?)
+                    + (SELECT coalesce(sum(estimado_usd), 0) FROM lotes WHERE estado != 'cerrado') AS total""",
+            ahora()[:7])[0]["total"]

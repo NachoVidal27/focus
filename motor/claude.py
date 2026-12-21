@@ -1,0 +1,167 @@
+"""Todo lo que tiene que ver con hablarle a Claude: la clave, los precios y los dos pedidos.
+
+- Paso 1, Haiku: lee la clase entera (líneas numeradas) y dice en qué línea empieza cada tema.
+- Paso 2, Sonnet: lee solo las líneas de un tema y escribe sus puntos clave.
+
+Los dos devuelven JSON con una forma fija ("salida estructurada"): la API garantiza que respeta el
+esquema, así no hay que interpretar texto libre. En lugar de minutos les pedimos números de línea,
+que son fáciles de verificar; el minuto exacto lo ponemos nosotros.
+"""
+import json
+
+import anthropic
+import keyring
+
+HAIKU, SONNET = "claude-haiku-5-5", "claude-sonnet-5-5"
+MAX_SALIDA = 16000  # incluye lo que el modelo "piensa" antes de contestar
+
+# USD por millón de tokens (entrada, salida). Revisado el 2026-12-21 en
+# https://platform.claude.com/docs/en/about-claude/pricing
+PRECIOS = {HAIKU: (0.10, 0.50), SONNET: (2.00, 10.00)}
+HAIKU_LARGO = (0.50, 2.50)  # Haiku cobra más si el pedido supera los 100.000 tokens
+
+_SERVICIO, _USUARIO = "Focus", "clave-claude"  # cómo figura en el Administrador de credenciales
+
+
+# ---------- clave ----------
+
+def leer_clave():
+    return keyring.get_password(_SERVICIO, _USUARIO)
+
+
+def guardar_clave(clave):
+    keyring.set_password(_SERVICIO, _USUARIO, clave)
+
+
+def crear_cliente(clave=None):
+    """Cliente con la clave guardada, o None si todavía no se cargó ninguna."""
+    clave = clave or leer_clave()
+    return anthropic.Anthropic(api_key=clave) if clave else None
+
+
+def explicar(e):
+    """Traduce un error de la API a algo que el usuario pueda resolver."""
+    if isinstance(e, anthropic.AuthenticationError):
+        return "Claude no reconoce la clave. Revisala en Configuración."
+    if isinstance(e, anthropic.PermissionDeniedError):
+        return "La clave no tiene permiso para usar este modelo de Claude."
+    if isinstance(e, anthropic.RateLimitError):
+        return "Claude está limitando los pedidos de tu cuenta. Probá de nuevo en unos minutos."
+    if isinstance(e, anthropic.APIStatusError):
+        if "credit balance" in str(e.message).lower():
+            return "La cuenta de Claude no tiene saldo. Se carga en platform.claude.com, en Billing."
+        return f"Claude devolvió un error ({e.status_code}): {e.message}"
+    if isinstance(e, anthropic.APIConnectionError):
+        return "No pude conectarme con Claude. Revisá la conexión a internet."
+    return str(e)
+
+
+# ---------- costos ----------
+
+def costo(modelo, entrada, salida, lote=False):
+    p_entrada, p_salida = HAIKU_LARGO if modelo == HAIKU and entrada > 100_000 else PRECIOS[modelo]
+    return (entrada * p_entrada + salida * p_salida) / 1e6 * (0.5 if lote else 1)
+
+
+def estimar(pedido, lote=False):
+    """Costo aproximado ANTES de enviar, tirando a alto: ~3 letras por token y 4.000 de respuesta."""
+    letras = len(pedido["system"]) + len(pedido["messages"][0]["content"])
+    return costo(pedido["model"], letras // 3, 4000, lote)
+
+
+# ---------- pedidos ----------
+
+def _objeto(**propiedades):
+    return {"type": "object", "properties": propiedades, "required": list(propiedades),
+            "additionalProperties": False}
+
+
+_TEXTO, _ENTERO = {"type": "string"}, {"type": "integer"}
+ESQUEMA_TEMAS = _objeto(temas={"type": "array", "items": _objeto(
+    titulo=_TEXTO, linea_inicio=_ENTERO, es_contenido={"type": "boolean"})})
+ESQUEMA_RESUMEN = _objeto(idea_central=_TEXTO, puntos={"type": "array", "items": _objeto(
+    texto=_TEXTO, ejemplo=_TEXTO, linea=_ENTERO)})
+
+SISTEMA_TEMAS = """Dividís la transcripción de una clase universitaria en temas, para que un estudiante la repase.
+
+Cada línea empieza con su número entre corchetes. La transcripción es automática: puede tener palabras mal reconocidas.
+
+Devolvé los temas en orden. Para cada uno:
+- titulo: corto y concreto, como lo buscaría el estudiante ("Camino crítico", no "Explicación del docente").
+- linea_inicio: número de la línea donde empieza. Cada tema llega hasta donde empieza el siguiente, así que el primero empieza en la primera línea.
+- es_contenido: false si es charla, recreo, problemas técnicos o avisos administrativos; true si es materia de estudio.
+
+Un tema es algo que se estudia por separado: una clase de dos horas suele tener entre 4 y 12. No abras un tema nuevo por un ejemplo o una pregunta sobre el mismo asunto."""
+
+SISTEMA_RESUMEN = """Escribís el resumen de un tema de una clase universitaria, para que un estudiante lo repase antes del parcial.
+
+Recibís el tramo de la transcripción donde se trató el tema. Cada línea empieza con su número entre corchetes. La transcripción es automática: corregí los términos mal reconocidos cuando el contexto lo deje claro.
+
+- idea_central: una o dos frases con lo esencial del tema.
+- puntos: los puntos clave, en el orden de la clase. En cada uno:
+  - texto: la idea completa, entendible sin haber visto la clase. Incluí definiciones, fórmulas y pasos cuando se dieron.
+  - ejemplo: el ejemplo que se dio en clase para ese punto, o una cadena vacía si no hubo.
+  - linea: número de la línea donde se explica.
+
+Usá solo lo que se dijo en la clase: no agregues conocimientos ni ejemplos propios. Si algo se entiende a medias, decilo en lugar de completarlo. Escribí en español rioplatense, claro y directo."""
+
+
+def numerar(segmentos):
+    """[(segundo, texto)] -> '[0] texto', una por línea"""
+    return "\n".join(f"[{i}] {texto}" for i, (_, texto) in enumerate(segmentos))
+
+
+def _pedido(modelo, sistema, contenido, esquema):
+    return {"model": modelo, "max_tokens": MAX_SALIDA, "system": sistema,
+            "messages": [{"role": "user", "content": contenido}],
+            "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": esquema}}}
+
+
+def pedido_temas(materia, segmentos):
+    return _pedido(HAIKU, SISTEMA_TEMAS,
+                   f"Materia: {materia or 'sin especificar'}\n\n"
+                   f"<transcripcion>\n{numerar(segmentos)}\n</transcripcion>", ESQUEMA_TEMAS)
+
+
+def pedido_resumen(materia, titulo, titulos, tramo):
+    return _pedido(SONNET, SISTEMA_RESUMEN,
+                   f"Materia: {materia or 'sin especificar'}\nTemas de la clase: {'; '.join(titulos)}\n"
+                   f"Tema a resumir: {titulo}\n\n"
+                   f"<transcripcion>\n{numerar(tramo)}\n</transcripcion>", ESQUEMA_RESUMEN)
+
+
+# ---------- respuestas ----------
+
+class RespuestaInvalida(Exception):
+    pass
+
+
+def leer_json(mensaje):
+    if mensaje.stop_reason == "refusal":
+        raise RespuestaInvalida("Claude no quiso procesar este texto.")
+    if mensaje.stop_reason == "max_tokens":
+        raise RespuestaInvalida("La respuesta de Claude quedó cortada por ser demasiado larga.")
+    return json.loads(next(b.text for b in mensaje.content if b.type == "text"))
+
+
+def leer_temas(mensaje, segmentos):
+    """-> [{inicio_s, fin_s, titulo, es_contenido}], sin huecos: cada tema termina donde empieza el otro."""
+    por_inicio = {}
+    for t in sorted(leer_json(mensaje)["temas"], key=lambda t: t["linea_inicio"]):
+        if 0 <= t["linea_inicio"] < len(segmentos):
+            # el primer tema cubre desde el principio de la clase, aunque Claude diga otra línea
+            inicio = segmentos[t["linea_inicio"] if por_inicio else 0][0]
+            por_inicio.setdefault(inicio, t)
+    if not por_inicio:
+        raise RespuestaInvalida("Claude no encontró temas en la transcripción.")
+    fines = [*list(por_inicio)[1:], None]
+    return [{"inicio_s": inicio, "fin_s": fin, "titulo": t["titulo"], "es_contenido": t["es_contenido"]}
+            for (inicio, t), fin in zip(por_inicio.items(), fines)]
+
+
+def leer_resumen(mensaje, tramo):
+    datos = leer_json(mensaje)
+    ultima = len(tramo) - 1
+    return {"idea_central": datos["idea_central"],
+            "puntos": [{"texto": p["texto"], "ejemplo": p["ejemplo"],
+                        "inicio_s": tramo[min(max(p["linea"], 0), ultima)][0]} for p in datos["puntos"]]}

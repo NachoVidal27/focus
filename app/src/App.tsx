@@ -2,24 +2,20 @@
 // revisar las clases guardadas. Es un primer paso: el diseño completo (panel, botonera, biblioteca)
 // viene después, sobre esta misma base.
 import { useEffect, useRef, useState } from "react";
-import { borrarClase, crearClase, listarClases, segmentos, terminarClase, type Clase, type Segmento } from "./base";
+import {
+  borrarClase, crearClase, gastoDelMes, listarClases, resumenDe, segmentos, terminarClase,
+  type Clase, type Gasto, type Resumen, type Segmento, type Tema,
+} from "./base";
+import { Configuracion, type EstadoClave } from "./Configuracion";
+import { dolares, fecha, minuto } from "./formato";
 import { enviar, escucharMotor, type AppConAudio, type EventoMotor } from "./motor";
+import { VistaResumen } from "./Resumen";
 
 type Fase = "inicio" | "cargando" | "grabando" | "procesando";
+type Abierta = { clase: Clase; segmentos: Segmento[]; resumen: Resumen | null; temas: Tema[] };
 type Linea = { inicio_s: number; texto: string };
 
 const ZOOM = "Zoom.exe";
-
-function minuto(segundos: number) {
-  const s = Math.floor(segundos);
-  const h = Math.floor(s / 3600);
-  const mmss = `${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-  return h ? `${h}:${mmss}` : mmss;
-}
-
-function fecha(iso: string) {
-  return new Date(iso).toLocaleString("es-UY", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-}
 
 const ETIQUETA_ESTADO: Record<string, string> = {
   grabando: "grabando",
@@ -38,7 +34,11 @@ export default function App() {
   const [appElegida, setAppElegida] = useState(ZOOM);
   const [materia, setMateria] = useState("");
   const [clases, setClases] = useState<Clase[]>([]);
-  const [abierta, setAbierta] = useState<{ clase: Clase; segmentos: Segmento[] } | null>(null);
+  const [abierta, setAbierta] = useState<Abierta | null>(null);
+  const [solapa, setSolapa] = useState<"resumen" | "transcripcion">("resumen");
+  const [clave, setClave] = useState<EstadoClave>({ estado: "falta" });
+  const [gasto, setGasto] = useState<Gasto | null>(null);
+  const [configurando, setConfigurando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // los eventos llegan en una función registrada una sola vez: leemos la clase actual desde una ref
@@ -46,6 +46,10 @@ export default function App() {
   actual.current = claseActual;
   const finDelTexto = useRef<HTMLDivElement>(null);
 
+  const claseAbierta = useRef<number | null>(null);
+  claseAbierta.current = abierta?.clase.id ?? null;
+
+  const refrescarGasto = () => gastoDelMes().then(setGasto).catch((e) => setError(String(e)));
   const refrescarClases = () => listarClases().then(setClases).catch((e) => setError(String(e)));
 
   useEffect(() => {
@@ -85,6 +89,13 @@ export default function App() {
           setFase("procesando");
           setProgreso(e.porcentaje);
           break;
+        case "resumen":
+          refrescarGasto();
+          if (e.clase_id === claseAbierta.current) abrir(e.clase_id);
+          break;
+        case "clave":
+          setClave({ estado: e.estado, mensaje: e.mensaje });
+          break;
         case "error":
           setError(e.mensaje);
           // si la clase ni siquiera arrancó (por ejemplo, la app no estaba abierta), no la guardamos
@@ -101,7 +112,9 @@ export default function App() {
     };
     const dejarDeEscuchar = escucharMotor(alRecibir);
     enviar({ cmd: "apps" }).catch((e) => setError(String(e)));
+    enviar({ cmd: "clave" }).catch(() => {}); // si falla, ya lo avisó la línea anterior
     refrescarClases();
+    refrescarGasto();
     return () => {
       dejarDeEscuchar.then((f) => f());
     };
@@ -137,7 +150,7 @@ export default function App() {
 
   async function abrir(id: number) {
     const clase = (await listarClases()).find((c) => c.id === id);
-    if (clase) setAbierta({ clase, segmentos: await segmentos(id) });
+    if (clase) setAbierta({ clase, segmentos: await segmentos(id), ...(await resumenDe(id)) });
   }
 
   const opcionesApps = [
@@ -154,7 +167,7 @@ export default function App() {
         <ul className="clases">
           {clases.map((c) => (
             <li key={c.id}>
-              <button className={abierta?.clase.id === c.id ? "clase elegida" : "clase"} onClick={() => abrir(c.id)}>
+              <button className={abierta?.clase.id === c.id ? "clase elegida" : "clase"} onClick={() => { setConfigurando(false); abrir(c.id); }}>
                 <span className="clase-nombre">{c.materia || "Sin materia"}</span>
                 <span className="tenue">
                   {fecha(c.inicio)} · {c.duracion_s ? minuto(c.duracion_s) : "—"}
@@ -164,6 +177,7 @@ export default function App() {
             </li>
           ))}
         </ul>
+        <button className="secundario ajustes" onClick={() => setConfigurando(true)}>Configuración</button>
       </aside>
 
       <main className="principal">
@@ -174,7 +188,24 @@ export default function App() {
           </div>
         )}
 
-        {fase === "inicio" && !abierta && (
+        {gasto && gasto.gastado + gasto.reservado >= gasto.tope * 0.8 && (
+          <div className="aviso">
+            Ya usaste {dolares(gasto.gastado + gasto.reservado)} de los {dolares(gasto.tope)} de Claude de este mes. Al llegar al
+            tope, los resúmenes se frenan hasta que lo amplíes en Configuración.
+          </div>
+        )}
+
+        {configurando && gasto && (
+          <Configuracion
+            clave={clave}
+            gasto={gasto}
+            alComprobar={() => setClave({ estado: "comprobando" })}
+            alCambiarTope={refrescarGasto}
+            cerrar={() => setConfigurando(false)}
+          />
+        )}
+
+        {!configurando && fase === "inicio" && !abierta && (
           <section className="tarjeta">
             <h2>Nueva clase</h2>
             <label>
@@ -199,7 +230,7 @@ export default function App() {
           </section>
         )}
 
-        {fase === "inicio" && abierta && (
+        {!configurando && fase === "inicio" && abierta && (
           <section className="transcripcion">
             <header className="encabezado">
               <div>
@@ -211,11 +242,27 @@ export default function App() {
               </div>
               <button className="secundario" onClick={() => setAbierta(null)}>Nueva clase</button>
             </header>
-            <Lineas lineas={abierta.segmentos} />
+            <nav className="solapas">
+              <button className={solapa === "resumen" ? "elegida" : ""} onClick={() => setSolapa("resumen")}>Resumen</button>
+              <button className={solapa === "transcripcion" ? "elegida" : ""} onClick={() => setSolapa("transcripcion")}>
+                Transcripción
+              </button>
+            </nav>
+            {solapa === "resumen" ? (
+              <VistaResumen
+                resumen={abierta.resumen}
+                temas={abierta.temas}
+                hayClave={clave.estado === "guardada"}
+                pedir={(express) => enviar({ cmd: "resumir", clase_id: abierta.clase.id, express }).catch((e) => setError(String(e)))}
+                abrirConfiguracion={() => setConfigurando(true)}
+              />
+            ) : (
+              <Lineas lineas={abierta.segmentos} />
+            )}
           </section>
         )}
 
-        {(fase === "cargando" || fase === "grabando") && (
+        {!configurando && (fase === "cargando" || fase === "grabando") && (
           <section className="transcripcion">
             <header className="encabezado">
               <div>
@@ -236,7 +283,7 @@ export default function App() {
           </section>
         )}
 
-        {fase === "procesando" && (
+        {!configurando && fase === "procesando" && (
           <section className="tarjeta">
             <h2>Preparando la transcripción final</h2>
             <p className="tenue">

@@ -17,11 +17,13 @@ log = logging.getLogger(__name__)
 
 
 class Sesion(threading.Thread):
-    def __init__(self, base, clase_id, ruta_audio, modelos, dispositivo, pid=None, app=None, glosario=None):
+    def __init__(self, base, clase_id, ruta_audio, modelos, dispositivo, pid=None, app=None, glosario=None,
+                 al_terminar=None):
         super().__init__(daemon=True, name=f"clase-{clase_id}")
         self.base, self.clase_id, self.ruta_audio = base, clase_id, ruta_audio
         self.modelos, self.dispositivo = modelos, dispositivo
         self.pid, self.app, self.glosario = pid, app, glosario
+        self.al_terminar = al_terminar  # a quién avisarle cuando está la transcripción final
         self.parar = threading.Event()
         self.audio_cerrado = threading.Event()  # el WAV ya quedó completo en disco
 
@@ -86,3 +88,5 @@ class Sesion(threading.Thread):
         self.base.reemplazar_final(self.clase_id, filas)
         self.base.estado(self.clase_id, "lista", duracion_s=round(len(audio) / 16000, 1))
         self._estado("lista", segmentos=len(filas))
+        if self.al_terminar:
+            self.al_terminar(self.clase_id)

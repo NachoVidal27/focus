@@ -1,15 +1,18 @@
-﻿"""Arranque del motor:  uv run python -m motor --base RUTA/focus.db
+"""Arranque del motor:  uv run python -m motor --base RUTA/focus.db
 
-La app lo arranca asÃ­ y le habla por stdin/stdout (ver protocolo.py). Ã“rdenes que entiende:
+La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes que entiende:
 
   {"cmd": "apps"}                                      -> {"evento": "apps", "apps": [{pid, nombre, sonando}]}
   {"cmd": "iniciar", "clase_id": 3, "app": "Zoom.exe"} -> eventos "estado", "texto", "aviso", "progreso"
-     (en lugar de "app" puede ir "pid"; opcional "glosario": "tÃ©rminos de la materia")
+     (en lugar de "app" puede ir "pid"; opcional "glosario": "términos de la materia")
   {"cmd": "terminar"}                                  -> corta la captura y arranca la pasada post-clase
+  {"cmd": "resumir", "clase_id": 3, "express": false}  -> eventos "resumen" {clase_id, estado}
+  {"cmd": "clave"}                                     -> evento "clave" {estado: guardada | falta}
+     (con "valor": la comprueba, la guarda en Windows y responde guardada | rechazada)
   {"cmd": "salir"}
 
 Para probarlo a mano sin la app:  uv run python -m motor --base datos/prueba.db --crear-base
-y escribir las Ã³rdenes en la consola, una por lÃ­nea.
+y escribir las órdenes en la consola, una por línea.
 """
 import argparse
 import logging
@@ -20,6 +23,7 @@ from . import protocolo
 from .audio import apps_con_audio, buscar_app
 from .base import Base, crear_base
 from .protocolo import emitir
+from .resumen import Resumidor
 from .sesion import Sesion
 
 VERSION = 1
@@ -28,7 +32,7 @@ log = logging.getLogger("motor")
 
 
 def borrar_audios_viejos(carpeta, horas=24):
-    """El audio de las clases se guarda solo 24 horas (decisiÃ³n de arquitectura)."""
+    """El audio de las clases se guarda solo 24 horas (decisión de arquitectura)."""
     limite = time.time() - horas * 3600
     for wav in carpeta.glob("*.wav"):
         if wav.stat().st_mtime < limite:
@@ -41,7 +45,7 @@ def main():
     p.add_argument("--base", type=Path, required=True, help="archivo SQLite de Focus")
     p.add_argument("--audio", type=Path, help="carpeta para los WAV (por defecto, 'audio' junto a la base)")
     p.add_argument("--modelos", type=Path, default=RAIZ / "models")
-    p.add_argument("--dispositivo", default="GPU.0", help="GPU.0 = grÃ¡ficos Intel, CPU = procesador")
+    p.add_argument("--dispositivo", default="GPU.0", help="GPU.0 = gráficos Intel, CPU = procesador")
     p.add_argument("--crear-base", action="store_true", help="solo desarrollo: crear las tablas sin la app")
     a = p.parse_args()
 
@@ -53,11 +57,14 @@ def main():
     carpeta_audio.mkdir(parents=True, exist_ok=True)
     borrar_audios_viejos(carpeta_audio)
     base = Base(a.base)
+    resumidor = Resumidor(base)
+    resumidor.start()
 
     def nueva_sesion(clase_id, **extra):
-        return Sesion(base, clase_id, carpeta_audio / f"clase-{clase_id}.wav", a.modelos, a.dispositivo, **extra)
+        return Sesion(base, clase_id, carpeta_audio / f"clase-{clase_id}.wav", a.modelos, a.dispositivo,
+                      al_terminar=resumidor.clase_lista, **extra)
 
-    # retomar las clases que quedaron a medias (por ejemplo, si se cerrÃ³ la app procesando)
+    # retomar las clases que quedaron a medias (por ejemplo, si se cerró la app procesando)
     cola = [nueva_sesion(clase_id) for clase_id, _ in base.pendientes()]
     sesion = None
 
@@ -80,7 +87,7 @@ def main():
                 clase_id = orden.get("clase_id")
                 if sesion is not None and sesion.is_alive():
                     emitir("error", clase_id=clase_id,
-                           mensaje="TodavÃ­a estoy procesando otra clase. EsperÃ¡ a que termine.")
+                           mensaje="Todavía estoy procesando otra clase. Esperá a que termine.")
                 elif not isinstance(clase_id, int) or not base.existe_clase(clase_id):
                     emitir("error", mensaje=f"No existe la clase {clase_id}: la app tiene que crearla antes.")
                 else:
@@ -92,7 +99,7 @@ def main():
                         pid, app = encontrada if encontrada else (None, None)
                     if pid is None:
                         emitir("error", clase_id=clase_id,
-                               mensaje=f"No encontrÃ© {orden.get('app') or 'Zoom'} abierto.")
+                               mensaje=f"No encontré {orden.get('app') or 'Zoom'} abierto.")
                     else:
                         sesion = nueva_sesion(clase_id, pid=pid, app=app, glosario=orden.get("glosario"))
                         sesion.start()
@@ -100,16 +107,26 @@ def main():
                 if sesion is not None and sesion.grabando:
                     sesion.parar.set()
                 else:
-                    emitir("error", mensaje="No hay ninguna clase grabÃ¡ndose.")
+                    emitir("error", mensaje="No hay ninguna clase grabándose.")
+            elif cmd == "resumir":
+                if base.existe_clase(orden.get("clase_id")):
+                    resumidor.pedir(orden["clase_id"], express=bool(orden.get("express")))
+                else:
+                    emitir("error", mensaje=f"No existe la clase {orden.get('clase_id')}.")
+            elif cmd == "clave":
+                if valor := (orden.get("valor") or "").strip():
+                    resumidor.cargar_clave(valor)
+                else:
+                    resumidor.informar_clave()
             elif cmd == "salir":
                 break
             else:
                 emitir("error", mensaje=f"Orden desconocida: {cmd}")
         except Exception as e:
-            log.exception("FallÃ³ la orden %s", cmd)
+            log.exception("Falló la orden %s", cmd)
             emitir("error", mensaje=str(e))
 
-    # La app cerrÃ³ el canal: si se estaba grabando, se corta. Lo que falte se retoma la prÃ³xima vez.
+    # La app cerró el canal: si se estaba grabando, se corta. Lo que falte se retoma la próxima vez.
     if sesion is not None and sesion.grabando:
         sesion.parar.set()
         sesion.audio_cerrado.wait(timeout=10)  # que el WAV quede bien cerrado antes de salir

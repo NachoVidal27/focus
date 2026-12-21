@@ -1,0 +1,3 @@
+# La app guarda una huella de cada migración ya aplicada y no arranca si el archivo cambió.
+# Git en Windows convierte los saltos de línea, y eso cambiaría la huella: acá siempre quedan iguales.
+db/migraciones/*.sql text eol=lf

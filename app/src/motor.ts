@@ -12,13 +12,17 @@ export type EventoMotor =
   | { evento: "texto"; clase_id: number; inicio_s: number; texto: string }
   | { evento: "aviso"; clase_id: number; tipo: "silencio"; activo: boolean }
   | { evento: "progreso"; clase_id: number; porcentaje: number }
+  | { evento: "resumen"; clase_id: number; estado: string }
+  | { evento: "clave"; estado: "guardada" | "falta" | "rechazada"; mensaje?: string }
   | { evento: "error"; clase_id?: number; mensaje: string }
   | { evento: "motor_cerrado" };
 
 export type OrdenMotor =
   | { cmd: "apps" }
   | { cmd: "iniciar"; clase_id: number; app?: string; pid?: number; glosario?: string }
-  | { cmd: "terminar" };
+  | { cmd: "terminar" }
+  | { cmd: "resumir"; clase_id: number; express: boolean }
+  | { cmd: "clave"; valor?: string };
 
 export const enviar = (orden: OrdenMotor) => invoke<void>("motor_enviar", { orden });
 

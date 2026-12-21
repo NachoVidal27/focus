@@ -25,12 +25,20 @@ struct Motor {
 
 /// Las tablas se definen en un solo lugar (db/migraciones) y las aplica la app. El motor solo se conecta.
 fn migraciones() -> Vec<Migration> {
-    vec![Migration {
-        version: 1,
-        description: "estructura inicial: clases, transcripciones y segmentos",
-        sql: include_str!("../../../db/migraciones/0001_inicial.sql"),
-        kind: MigrationKind::Up,
-    }]
+    vec![
+        Migration {
+            version: 1,
+            description: "estructura inicial: clases, transcripciones y segmentos",
+            sql: include_str!("../../../db/migraciones/0001_inicial.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "resumenes con Claude y control de gasto",
+            sql: include_str!("../../../db/migraciones/0002_resumenes.sql"),
+            kind: MigrationKind::Up,
+        },
+    ]
 }
 
 /// En desarrollo, el motor se corre desde el repo con uv. En el instalador esto va a ser el
