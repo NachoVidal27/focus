@@ -3,7 +3,7 @@ import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { escucharEstado, mandarAccion, mandarPosicion, type AccionBotonera, type EstadoBotonera } from "./canalBotonera";
 import { minuto } from "./formato";
-import { IconoAbrir, IconoImportante, IconoPausa, IconoReanudar, IconoRepasar } from "./Iconos";
+import { IconoAbrir, IconoImportante, IconoPausa, IconoReanudar, IconoRepasar, IconoTerminar } from "./Iconos";
 import "./Botonera.css";
 
 const CERCA_PX = 28; // a esta distancia del mouse, la píldora chica se abre
@@ -14,6 +14,7 @@ export default function Botonera() {
   const [abierta, setAbierta] = useState(true);
   const [cartel, setCartel] = useState<string | null>(null);
   const [aviso, setAviso] = useState<EstadoBotonera["marca"]>(null);
+  const [confirmar, setConfirmar] = useState(false); // apretó Terminar: falta el sí
   const [, latido] = useState(0);
   const pildora = useRef<HTMLDivElement>(null);
 
@@ -81,10 +82,25 @@ export default function Botonera() {
     return () => clearTimeout(fin);
   }, [marca?.n]);
 
+  // la confirmación se cancela sola si la píldora se achica o pasan 6 segundos
+  useEffect(() => {
+    if (!abierta) setConfirmar(false);
+  }, [abierta]);
+  useEffect(() => {
+    if (!confirmar) return;
+    const fin = setTimeout(() => setConfirmar(false), 6000);
+    return () => clearTimeout(fin);
+  }, [confirmar]);
+
   if (!estado) return null;
-  const { desde, pausadaDesde, sinAudio } = estado;
+  const { desde, pausadaDesde, cerrada } = estado;
+  const { terminaA } = estado;
+  const alerta = estado.sinAudio || cerrada !== null || terminaA !== null; // en rojo y siempre abierta
   const enPausa = pausadaDesde !== null;
   const reloj = minuto(Math.max(0, Date.now() - (pausadaDesde ?? desde)) / 1000);
+  const rotulo = cerrada ? `${cerrada.app} se cerró ${minuto(Math.max(0, Date.now() - cerrada.desde) / 1000)}`
+    : terminaA !== null ? `Termino en ${minuto(Math.max(0, terminaA - Date.now()) / 1000)}`
+    : estado.sinAudio ? "Sin audio" : enPausa ? `En pausa ${reloj}` : reloj;
   const texto = aviso
     ? aviso.guardada ? (aviso.tipo === "importante" ? "Marcado como importante" : "Marcado para repasar") : "No se pudo guardar la marca"
     : cartel;
@@ -102,12 +118,24 @@ export default function Botonera() {
     </button>
   );
 
+  if (confirmar)
+    return (
+      <>
+        <div className="cartel" />
+        <div className="botonera confirmar" ref={pildora} style={{ "--acento": estado.acento } as React.CSSProperties}>
+          <span className="pregunta" data-tauri-drag-region>¿Terminar la clase?</span>
+          <button className="no" onClick={() => setConfirmar(false)}>Seguir</button>
+          <button className="revisar" onClick={() => { setConfirmar(false); mandarAccion("terminar"); }}>Terminar</button>
+        </div>
+      </>
+    );
+
   // los avisos importantes la mantienen abierta aunque el mouse esté lejos
-  if (!abierta && !sinAudio && !aviso)
+  if (!abierta && !alerta && !aviso)
     return (
       <div className="botonera chica" ref={pildora} data-tauri-drag-region>
         <i className={enPausa ? "punto pausa" : "punto"} />
-        <span>{enPausa ? `En pausa ${reloj}` : reloj}</span>
+        <span>{rotulo}</span>
         <i className="raya" />
       </div>
     );
@@ -115,17 +143,23 @@ export default function Botonera() {
   return (
     <>
       <div className={aviso && !aviso.guardada ? "cartel mal" : "cartel"} role="status">{texto}</div>
-      <div className={sinAudio ? "botonera sin-audio" : "botonera"} ref={pildora} style={{ "--acento": estado.acento } as React.CSSProperties}>
+      <div className={alerta ? "botonera sin-audio" : "botonera"} ref={pildora} style={{ "--acento": estado.acento } as React.CSSProperties}>
         <div className="reloj" data-tauri-drag-region title="Arrastrá para moverla">
           <i className={enPausa ? "punto pausa" : "punto"} />
-          <span>{sinAudio ? "Sin audio" : enPausa ? `En pausa ${reloj}` : reloj}</span>
+          <span>{rotulo}</span>
         </div>
         <i className="separador" />
-        {boton("importante", "Marcar importante", <IconoImportante lleno={aviso?.guardada && aviso.tipo === "importante"} />, enPausa)}
-        {boton("repasar", "Marcar para repasar", <IconoRepasar lleno={aviso?.guardada && aviso.tipo === "repasar"} />, enPausa)}
-        {enPausa ? boton("reanudar", "Reanudar transcripción", <IconoReanudar />) : boton("pausar", "Pausar transcripción", <IconoPausa />)}
+        {boton("importante", "Marcar importante", <IconoImportante lleno={aviso?.guardada && aviso.tipo === "importante"} />, enPausa || cerrada !== null)}
+        {boton("repasar", "Marcar para repasar", <IconoRepasar lleno={aviso?.guardada && aviso.tipo === "repasar"} />, enPausa || cerrada !== null)}
+        {enPausa ? boton("reanudar", "Reanudar transcripción", <IconoReanudar />, cerrada !== null) : boton("pausar", "Pausar transcripción", <IconoPausa />, cerrada !== null)}
+        <button className="accion" aria-label="Terminar clase" onMouseEnter={() => setCartel("Terminar clase")}
+          onMouseLeave={() => setCartel(null)} onClick={() => { setCartel(null); setConfirmar(true); }}>
+          <IconoTerminar />
+        </button>
         <i className="separador" />
-        {sinAudio ? (
+        {terminaA !== null ? (
+          <button className="revisar" onClick={() => mandarAccion("seguir")}>Sigue</button>
+        ) : alerta ? (
           <button className="revisar" onClick={() => mandarAccion("abrir")}>Revisar</button>
         ) : (
           boton("abrir", "Abrir Focus", <IconoAbrir />)

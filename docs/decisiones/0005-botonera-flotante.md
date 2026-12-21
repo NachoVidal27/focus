@@ -34,7 +34,26 @@ Se hace en el momento en que llega cada trocito de audio, para que la pausa cort
 
 `marcas` la escribe la app; `pausas`, el motor, que es quien corta el audio y sabe el momento exacto.
 
+## 5. Si la clase se corta o queda en silencio
+
+Decidido por Nacho el 2026-12-21. Las clases suelen tener un recreo de 10 minutos, así que la espera es de **15 minutos**.
+
+- **La app se cierra:** la clase queda en pausa y sigue sola cuando la app vuelve. A los 15 minutos se da por terminada, y dura hasta el momento en que se cerró la app.
+- **La app queda abierta pero muda:** es lo más común, porque Zoom queda en la bandeja y Chrome sigue en segundo plano al cerrar sus ventanas. A los 12 minutos sin sonido, la botonera y la ventana avisan "Termino la clase en 3:00" con un botón "La clase sigue". A los 15, la clase termina sola.
+- Una pausa hecha a propósito no cuenta como silencio.
+
+| Opción | A favor | En contra |
+|---|---|---|
+| **Avisar y terminar a los 15 minutos** (elegida) | El recreo no corta la clase, y si te olvidás, igual se cierra y se resume. | Si de verdad no suena nada por 15 minutos, hay que reaccionar al aviso. |
+| Preguntar y esperar la respuesta | Nunca corta de más. | Si no estás, la clase queda abierta horas. |
+| Terminar a los 10 minutos | Más simple. | El recreo de 10 la cortaría. |
+
+Al retomar después de un cierre, el corte queda como silencio para que los minutos no se corran.
+
+## 6. Si la ventana de Focus se recarga en plena clase
+
+Al recargarse, la ventana le pregunta al motor si hay una clase en curso y la retoma: el reloj, la pausa, el texto en vivo y la botonera. Pasó en una prueba en modo desarrollo; sin esto, la clase seguía grabando sin forma de terminarla.
+
 ## Pendiente
 
-- Decidir qué pasa si Zoom se cierra: H6 pide pausar y retomar; la historia de terminar, cerrar la clase sola.
 - Que el resumen tenga en cuenta lo marcado.

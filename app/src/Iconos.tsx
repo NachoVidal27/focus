@@ -34,4 +34,5 @@ export const IconoPausa = () => (
   <Icono tam={20}><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></Icono>
 );
 export const IconoReanudar = () => <Icono tam={20}><path d="M7 4l13 8-13 8z" /></Icono>;
+export const IconoTerminar = () => <Icono tam={20}><rect x="5" y="5" width="14" height="14" rx="2.5" /></Icono>;
 export const IconoAbrir = () => <Icono><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></Icono>;

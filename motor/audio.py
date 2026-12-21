@@ -9,11 +9,14 @@ Cómo fluye el audio en vivo (cada pieza es una clase):
     -> Transcriptor (Whisper con OpenVINO en la Iris Xe)
 Escucha junta las tres primeras y además guarda el audio en un WAV.
 """
+import logging
 import queue
 import time
 import wave
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 HZ = 16000            # Whisper trabaja con audio mono a 16.000 muestras por segundo
 HZ_CAPTURA = 48000    # ProcTap siempre entrega 48 kHz, estéreo, float32
@@ -257,6 +260,15 @@ class Escucha:
     def segundos(self):
         return self.recibidas / HZ
 
+    @property
+    def silencio_s(self):
+        """Cuánto hace que la app no suena (una pausa no cuenta: ese silencio es a propósito)."""
+        return (self.recibidas - self.ultimo_sonido) / HZ
+
+    def seguir(self):
+        """El usuario avisó que la clase sigue: el silencio vuelve a contar desde cero."""
+        self.ultimo_sonido = self.recibidas
+
     def pausar(self, si):
         """Pausa o reanuda, y devuelve el segundo de la clase en que pasó."""
         self.captura.en_pausa = si
@@ -269,17 +281,42 @@ class Escucha:
         if faltan > HZ // 4:
             audio = np.concatenate([audio, np.zeros(faltan, np.float32)])
         if len(audio):
-            self.recibidas += len(audio)
-            self.wav.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
-            self.cortador.agregar(audio)
+            self._sumar(audio)
             if self.captura.en_pausa or np.abs(audio).max() >= 1e-4:  # el silencio de una pausa es a propósito
                 self.ultimo_sonido = self.recibidas
-        self.callada = self.recibidas - self.ultimo_sonido > self.SILENCIO_AVISO_S * HZ
+        self.callada = self.silencio_s > self.SILENCIO_AVISO_S
         return self.cortador.tramos_listos()
+
+    def _sumar(self, audio):
+        self.recibidas += len(audio)
+        self.wav.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+        self.cortador.agregar(audio)
+
+    def app_cerrada(self):
+        """La app se cerró: suelta la captura y devuelve lo pendiente. No llamar a paso() hasta reconectar()."""
+        tramos = self.paso()
+        self._cerrar_captura()
+        self.callada = False
+        return tramos + self.cortador.tramos_listos(final=True)
+
+    def reconectar(self, pid):
+        """La app volvió, con otro proceso. Lo que duró el corte queda como silencio."""
+        nueva = Captura(pid)
+        nueva.en_pausa = self.captura.en_pausa  # si estaba en pausa, sigue en pausa
+        nueva.iniciar()
+        self.captura = nueva
+        self._sumar(np.zeros(max(0, int((time.monotonic() - self.t0) * HZ) - self.recibidas), np.float32))
+        self.ultimo_sonido = self.recibidas  # el corte no cuenta como "sin audio"
+
+    def _cerrar_captura(self):
+        try:
+            self.captura.cerrar()
+        except Exception:  # la app ya no existe: no hay nada más que soltar
+            log.exception("No pude cerrar la captura")
 
     def terminar(self):
         """Corta la captura, cierra el WAV y devuelve lo que quedaba pendiente."""
-        self.captura.cerrar()
+        self._cerrar_captura()
         self.wav.close()
         return self.cortador.tramos_listos(final=True)
 

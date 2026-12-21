@@ -12,6 +12,12 @@ export type EventoMotor =
   | { evento: "texto"; clase_id: number; inicio_s: number; texto: string }
   | { evento: "aviso"; clase_id: number; tipo: "silencio"; activo: boolean }
   | { evento: "pausa"; clase_id: number; activa: boolean; segundo: number }
+  | { evento: "app"; clase_id: number; abierta: boolean; segundo: number }
+  | { evento: "sesion"; clase_id: null }
+  | { evento: "sesion"; clase_id: number; estado: "cargando" | "grabando" | "procesando"; app?: string; segundo?: number;
+      pausa_s?: number | null; cerrada_s?: number | null; callada?: boolean;
+      termina_en_s?: number | null }
+  | { evento: "fin_por_silencio"; clase_id: number; termina_en_s: number | null }
   | { evento: "progreso"; clase_id: number; porcentaje: number }
   | { evento: "resumen"; clase_id: number; estado: string }
   | { evento: "clave"; estado: "guardada" | "falta" | "rechazada"; mensaje?: string }
@@ -22,6 +28,8 @@ export type OrdenMotor =
   | { cmd: "apps" }
   | { cmd: "iniciar"; clase_id: number; app?: string; pid?: number; glosario?: string }
   | { cmd: "terminar" }
+  | { cmd: "sesion" }
+  | { cmd: "seguir" }
   | { cmd: "pausar" }
   | { cmd: "reanudar" }
   | { cmd: "resumir"; clase_id: number; express: boolean }

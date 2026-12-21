@@ -5,6 +5,12 @@ La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes 
   {"cmd": "apps"}                                      -> {"evento": "apps", "apps": [{pid, nombre, sonando}]}
   {"cmd": "iniciar", "clase_id": 3, "app": "Zoom.exe"} -> eventos "estado", "texto", "aviso", "progreso"
      (en lugar de "app" puede ir "pid"; opcional "glosario": "términos de la materia")
+     (evento "app" {clase_id, abierta, segundo}: la app se cerró o volvió en plena clase)
+  {"cmd": "sesion"}                                    -> evento "sesion": la clase en curso, si hay
+     {clase_id, estado, app, segundo, pausa_s, cerrada_s, callada}, o {clase_id: null}
+     (evento "fin_por_silencio" {clase_id, termina_en_s}: la clase termina sola en esos segundos si nada
+      suena; termina_en_s null = ya no)
+  {"cmd": "seguir"}                                    -> la clase sigue: el silencio vuelve a contar desde cero
   {"cmd": "terminar"}                                  -> corta la captura y arranca la pasada post-clase
   {"cmd": "pausar"} / {"cmd": "reanudar"}              -> evento "pausa" {clase_id, activa, segundo}
   {"cmd": "resumir", "clase_id": 3, "express": false}  -> eventos "resumen" {clase_id, estado}
@@ -104,6 +110,13 @@ def main():
                     else:
                         sesion = nueva_sesion(clase_id, pid=pid, app=app, glosario=orden.get("glosario"))
                         sesion.start()
+            elif cmd == "sesion":
+                viva = sesion is not None and sesion.is_alive()
+                emitir("sesion", **(sesion.informe() if viva else {"clase_id": None}))
+            elif cmd == "seguir":
+                if sesion is None:
+                    raise RuntimeError("No hay ninguna clase grabándose.")
+                sesion.seguir()
             elif cmd == "terminar":
                 if sesion is not None and sesion.grabando:
                     sesion.parar.set()

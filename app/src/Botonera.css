@@ -25,6 +25,10 @@ html, body, #root { height: 100%; margin: 0; background: transparent; overflow: 
 .sin-audio .reloj { font-weight: 700; }
 .sin-audio .punto { background: #ff7a7a; }
 .revisar { height: 34px; margin: 0 5px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--acento); color: #111218; font: inherit; font-weight: 700; cursor: pointer; }
+.confirmar { padding: 6px 6px 6px 16px; }
+.pregunta { font-size: 14px; font-weight: 700; margin-right: 8px; white-space: nowrap; cursor: grab; }
+.no { height: 34px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(255, 255, 255, 0.08); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.no:hover { background: rgba(255, 255, 255, 0.14); }
 .chica { gap: 6px; padding: 6px 10px; border-radius: 12px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: 0.6; box-shadow: none; animation: none; }
 .chica .punto { width: 6px; height: 6px; }
 .raya { width: 60px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.25); }

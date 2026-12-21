@@ -94,6 +94,9 @@ class Base:
     def cerrar_pausa(self, clase_id, fin_s):
         self._guardar("UPDATE pausas SET fin_s = ? WHERE clase_id = ? AND fin_s IS NULL", fin_s, clase_id)
 
+    def descartar_pausa(self, clase_id):
+        self._guardar("DELETE FROM pausas WHERE clase_id = ? AND fin_s IS NULL", clase_id)
+
     def reemplazar_final(self, clase_id, filas):
         """Guarda la transcripción final de una vez: o queda toda, o no queda nada."""
         with self._todo_o_nada():

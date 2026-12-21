@@ -139,14 +139,23 @@ type VivoProps = {
   cargando: boolean;
   terminando: boolean;
   pausada: boolean;
+  cerrada: boolean;
+  terminaA: number | null;
   silencio: boolean;
   lineas: Linea[];
   terminar: () => void;
   pausar: (si: boolean) => void;
+  seguir: () => void;
 };
 
-export function ClaseEnVivo({ materia, app, cargando, terminando, pausada, silencio, lineas, terminar, pausar }: VivoProps) {
+export function ClaseEnVivo({ materia, app, cargando, terminando, pausada, cerrada, terminaA, silencio, lineas, terminar, pausar, seguir }: VivoProps) {
   const [confirmar, setConfirmar] = useState(false);
+  const [, latido] = useState(0);
+  useEffect(() => {
+    if (terminaA === null) return;
+    const reloj = setInterval(() => latido((n) => n + 1), 1000);
+    return () => clearInterval(reloj);
+  }, [terminaA]);
   const caja = useRef<HTMLOListElement>(null);
   // ojo: scrollTo devuelve una promesa en WebView2 reciente; un efecto de React solo puede devolver
   // una función de limpieza, así que lo llamamos dentro de llaves para no devolver nada
@@ -156,8 +165,8 @@ export function ClaseEnVivo({ materia, app, cargando, terminando, pausada, silen
   return (
     <>
       <div>
-        <div className={cargando || pausada ? "etiqueta" : "etiqueta grabando"}>
-          {cargando ? "Preparando la transcripción" : pausada ? "En pausa · no se graba ni se transcribe" : `Grabando · ${app}`}
+        <div className={cargando || pausada || cerrada ? "etiqueta" : "etiqueta grabando"}>
+          {cargando ? "Preparando la transcripción" : cerrada ? `En pausa · ${app} se cerró` : pausada ? "En pausa · no se graba ni se transcribe" : `Grabando · ${app}`}
         </div>
         <h1>{materia || "Clase sin materia"}</h1>
         <div className="bajo-titulo">
@@ -169,7 +178,7 @@ export function ClaseEnVivo({ materia, app, cargando, terminando, pausada, silen
             </div>
           ) : (
             <div className="botones">
-              <button className="secundario" onClick={() => pausar(!pausada)} disabled={cargando || terminando}>{pausada ? "Reanudar" : "Pausar"}</button>
+              <button className="secundario" onClick={() => pausar(!pausada)} disabled={cargando || terminando || cerrada}>{pausada ? "Reanudar" : "Pausar"}</button>
               <button className="primario" onClick={() => setConfirmar(true)} disabled={cargando || terminando}>
                 {terminando ? "Terminando…" : "Terminar clase"}
               </button>
@@ -177,7 +186,20 @@ export function ClaseEnVivo({ materia, app, cargando, terminando, pausada, silen
           )}
         </div>
       </div>
-      {silencio && (
+      {cerrada && (
+        <div className="sin-audio" role="alert">
+          <b>{app} se cerró</b>
+          <span>La clase sigue sola cuando vuelva. Si pasan 10 minutos, la termino y guardo lo que ya se escuchó.</span>
+        </div>
+      )}
+      {terminaA !== null && (
+        <div className="sin-audio" role="alert">
+          <b>Termino la clase en {minuto(Math.max(0, terminaA - Date.now()) / 1000)}</b>
+          <span>{app} lleva más de 12 minutos sin sonar. Si la clase sigue, avisame.</span>
+          <button className="primario" onClick={seguir}>La clase sigue</button>
+        </div>
+      )}
+      {silencio && terminaA === null && (
         <div className="sin-audio" role="alert">
           <b>Sin audio desde hace 15 s</b>
           <span>¿Estás en la llamada y con el volumen de {app} subido?</span>

@@ -45,6 +45,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   const [silencio, setSilencio] = useState(false);
   const [desde, setDesde] = useState(0); // hora (en ms) del segundo 0 de la clase en curso
   const [pausadaDesde, setPausadaDesde] = useState<number | null>(null);
+  const [terminaA, setTerminaA] = useState<number | null>(null); // la clase termina sola por silencio a esta hora
+  const [cerradaDesde, setCerradaDesde] = useState<number | null>(null); // la app de la clase se cerró
   const [marca, setMarca] = useState<EstadoBotonera["marca"]>(null);
   const [progreso, setProgreso] = useState<{ id: number; porcentaje: number } | null>(null);
   const [apps, setApps] = useState<AppConAudio[]>([]);
@@ -63,7 +65,10 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   cursoActual.current = enCurso;
 
   const posicionBotonera = useRef<string | null>(null);
-  const estadoBotonera: EstadoBotonera = { acento: ACENTOS[apariencia.acento], desde, pausadaDesde, sinAudio: silencio, marca };
+  const estadoBotonera: EstadoBotonera = {
+    acento: ACENTOS[apariencia.acento], desde, pausadaDesde, sinAudio: silencio, marca, terminaA,
+    cerrada: cerradaDesde !== null && enCurso ? { app: nombreApp(enCurso.app), desde: cerradaDesde } : null,
+  };
   const botoneraActual = useRef(estadoBotonera);
   botoneraActual.current = estadoBotonera;
 
@@ -92,7 +97,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
 
   useEffect(() => {
     if (fase === "grabando") mandarEstado(botoneraActual.current).catch(mostrarError);
-  }, [fase, apariencia.acento, desde, pausadaDesde, silencio, marca]);
+  }, [fase, apariencia.acento, desde, pausadaDesde, silencio, cerradaDesde, terminaA, marca]);
 
   async function traerVentana() {
     const ventana = getCurrentWindow();
@@ -120,11 +125,41 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
 
   function alApretar(accion: AccionBotonera) {
     if (accion === "lista") mandarEstado(botoneraActual.current).catch(mostrarError);
-    else if (accion === "pausar" || accion === "reanudar") enviar({ cmd: accion }).catch(mostrarError);
+    else if (accion === "pausar" || accion === "reanudar" || accion === "seguir") enviar({ cmd: accion }).catch(mostrarError);
     else if (accion === "abrir") {
       setVista({ tipo: "vivo" });
       traerVentana().catch(mostrarError);
-    } else marcar(accion);
+    } else if (accion === "terminar") terminar(); // la botonera ya pidió confirmación
+    else marcar(accion);
+  }
+
+  /** La ventana se recargó (por ejemplo, al volver de una suspensión): retoma la clase que el motor sigue grabando. */
+  async function retomar(e: Extract<EventoMotor, { evento: "sesion" }>) {
+    if (e.clase_id === null) {
+      if (!cursoActual.current) await cerrarBotonera(); // quedó una botonera sin clase
+      return;
+    }
+    const id = e.clase_id;
+    if (e.estado === "procesando") {
+      setFase("procesando");
+      setProgreso((p) => p ?? { id, porcentaje: 0 });
+      return;
+    }
+    if (cursoActual.current?.id === id) return; // no se perdió nada
+    const clase = (await listarClases()).find((c) => c.id === id);
+    setEnCurso({ id, materia: clase?.materia ?? "", app: e.app ?? clase?.app ?? "" });
+    setFase(e.estado);
+    setVista({ tipo: "vivo" });
+    if (e.estado !== "grabando") return;
+    const inicio = Date.now() - (e.segundo ?? 0) * 1000;
+    setDesde(inicio);
+    botoneraActual.current = { ...botoneraActual.current, desde: inicio };
+    setPausadaDesde(e.pausa_s == null ? null : inicio + e.pausa_s * 1000);
+    setCerradaDesde(e.cerrada_s == null ? null : inicio + e.cerrada_s * 1000);
+    setSilencio(!!e.callada);
+    setTerminaA(e.termina_en_s == null ? null : Date.now() + e.termina_en_s * 1000);
+    setLineas((await segmentos(id)).map(({ inicio_s, texto }) => ({ inicio_s, texto })));
+    await abrirBotonera(posicionBotonera.current);
   }
 
   useEffect(() => {
@@ -142,6 +177,11 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           break;
         }
         case "estado":
+          // el aviso de otra clase (por ejemplo, una que se retomó al abrir) no toca la que está en curso
+          if (cursoActual.current && cursoActual.current.id !== e.clase_id) {
+            refrescar();
+            break;
+          }
           if (e.estado === "lista") {
             setFase("inicio");
             setEnCurso(null);
@@ -170,6 +210,16 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           break;
         case "pausa":
           setPausadaDesde(e.activa ? botoneraActual.current.desde + e.segundo * 1000 : null);
+          break;
+        case "fin_por_silencio":
+          setTerminaA(e.termina_en_s === null ? null : Date.now() + e.termina_en_s * 1000);
+          break;
+        case "app":
+          setSilencio(false);
+          setCerradaDesde(e.abierta ? null : botoneraActual.current.desde + e.segundo * 1000);
+          break;
+        case "sesion":
+          retomar(e).catch(mostrarError);
           break;
         case "progreso":
           // también llega al retomar una clase que quedó a medias, aunque nos perdimos su "procesando"
@@ -218,6 +268,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     leerAjustes().then((a) => {
       if (a.app_audio) setAppAudio(a.app_audio);
       posicionBotonera.current = a.botonera ?? null;
+      return enviar({ cmd: "sesion" }); // después de leer dónde va la botonera, por si hay que reabrirla
     }).catch(mostrarError);
     refrescarGasto();
     return () => {
@@ -230,6 +281,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     setLineas([]);
     setSilencio(false);
     setPausadaDesde(null);
+    setCerradaDesde(null);
+    setTerminaA(null);
     setMarca(null);
     setUltimaMateria(materia);
     try {
@@ -247,10 +300,11 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   }
 
   async function terminar() {
-    if (!enCurso) return;
+    const clase = cursoActual.current; // por referencia: también la llama la botonera, desde un evento
+    if (!clase) return;
     setTerminando(true);
     try {
-      await terminarClase(enCurso.id);
+      await terminarClase(clase.id);
       await enviar({ cmd: "terminar" });
     } catch (e) {
       setTerminando(false);
@@ -339,8 +393,9 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           )}
           {vista.tipo === "vivo" && enCurso && (
             <ClaseEnVivo materia={enCurso.materia} app={nombreApp(enCurso.app)} cargando={fase === "cargando"} terminando={terminando} pausada={pausadaDesde !== null}
-              silencio={silencio} lineas={lineas} terminar={terminar}
-              pausar={(si) => enviar({ cmd: si ? "pausar" : "reanudar" }).catch(mostrarError)} />
+              cerrada={cerradaDesde !== null} terminaA={terminaA} silencio={silencio} lineas={lineas} terminar={terminar}
+              pausar={(si) => enviar({ cmd: si ? "pausar" : "reanudar" }).catch(mostrarError)}
+              seguir={() => enviar({ cmd: "seguir" }).catch(mostrarError)} />
           )}
           {vista.tipo === "configuracion" && gasto && (
             <Configuracion

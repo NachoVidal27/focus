@@ -10,9 +10,11 @@ export type EstadoBotonera = {
   desde: number; // hora (en ms) del segundo 0 de la clase
   pausadaDesde: number | null; // hora (en ms) en que empezó la pausa
   sinAudio: boolean;
+  terminaA: number | null; // hora (en ms) en que la clase termina sola por silencio, si nadie dice que sigue
+  cerrada: { app: string; desde: number } | null; // la app de la clase se cerró, y a qué hora (en ms)
   marca: { n: number; tipo: TipoMarca; guardada: boolean } | null; // la última; n cambia con cada una
 };
-export type AccionBotonera = "lista" | "abrir" | "pausar" | "reanudar" | TipoMarca;
+export type AccionBotonera = "lista" | "abrir" | "pausar" | "reanudar" | "seguir" | "terminar" | TipoMarca;
 
 const ESTADO = "botonera:estado";
 const ACCION = "botonera:accion";
