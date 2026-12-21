@@ -6,6 +6,7 @@ La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes 
   {"cmd": "iniciar", "clase_id": 3, "app": "Zoom.exe"} -> eventos "estado", "texto", "aviso", "progreso"
      (en lugar de "app" puede ir "pid"; opcional "glosario": "términos de la materia")
   {"cmd": "terminar"}                                  -> corta la captura y arranca la pasada post-clase
+  {"cmd": "pausar"} / {"cmd": "reanudar"}              -> evento "pausa" {clase_id, activa, segundo}
   {"cmd": "resumir", "clase_id": 3, "express": false}  -> eventos "resumen" {clase_id, estado}
   {"cmd": "clave"}                                     -> evento "clave" {estado: guardada | falta}
      (con "valor": la comprueba, la guarda en Windows y responde guardada | rechazada)
@@ -108,6 +109,10 @@ def main():
                     sesion.parar.set()
                 else:
                     emitir("error", mensaje="No hay ninguna clase grabándose.")
+            elif cmd in ("pausar", "reanudar"):
+                if sesion is None:
+                    raise RuntimeError("No hay ninguna clase grabándose.")
+                sesion.pausar(cmd == "pausar")
             elif cmd == "resumir":
                 if base.existe_clase(orden.get("clase_id")):
                     resumidor.pedir(orden["clase_id"], express=bool(orden.get("express")))

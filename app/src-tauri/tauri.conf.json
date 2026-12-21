@@ -13,10 +13,19 @@
     "windows": [
       {
         "title": "Focus",
-        "width": 1100,
+        "width": 1280,
         "height": 720,
-        "minWidth": 800,
-        "minHeight": 560
+        "minWidth": 960,
+        "minHeight": 600,
+        "center": true,
+        "decorations": false,
+        "transparent": true,
+        "shadow": true,
+        "windowEffects": {
+          "effects": [
+            "mica"
+          ]
+        }
       }
     ],
     "security": {

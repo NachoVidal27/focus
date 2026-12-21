@@ -1,0 +1,31 @@
+/* La botonera va siempre oscura, como en el mockup: flota sobre Zoom, no sobre Focus.
+   No usa Acrylic porque Windows lo aplica a la ventana entera y dejaría un rectángulo detrás de la píldora. */
+html, body, #root { height: 100%; margin: 0; background: transparent; overflow: hidden; }
+* { box-sizing: border-box; }
+#root { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 8px; padding-bottom: 12px; user-select: none; cursor: default;
+  font: 500 13px "Manrope Variable", "Segoe UI", sans-serif; color: #ededf0; }
+.botonera { display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 16px; background: rgba(52, 54, 64, 0.94); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); animation: abrir 0.18s ease-out; }
+@keyframes abrir { from { opacity: 0.4; transform: scale(0.94); } }
+.reloj { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 10px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: grab; }
+.reloj *, .chica * { pointer-events: none; }
+.punto { width: 8px; height: 8px; border-radius: 50%; background: #f87171; }
+.punto.pausa { border-radius: 2px; background: #c6c7cf; }
+.separador { width: 1px; height: 24px; background: rgba(255, 255, 255, 0.14); }
+.accion { width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 10px; background: transparent; color: inherit; cursor: pointer; transition: background 0.15s, color 0.15s, transform 0.15s; }
+.accion:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.accion:active:not(:disabled) { transform: scale(0.9); }
+.accion:disabled { opacity: 0.35; cursor: default; }
+.accion.marcado { background: rgba(255, 255, 255, 0.08); animation: marcar 0.25s ease-out; }
+.accion.marcado.importante { color: var(--acento); }
+@keyframes marcar { 50% { transform: scale(1.2); } }
+.cartel { padding: 6px 10px; border-radius: 6px; background: rgba(52, 54, 64, 0.95); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 12px; white-space: nowrap; }
+.cartel:empty { visibility: hidden; }
+.cartel.mal { color: #ff7a7a; }
+.sin-audio { border-color: #ff7a7a; }
+.sin-audio .reloj { font-weight: 700; }
+.sin-audio .punto { background: #ff7a7a; }
+.revisar { height: 34px; margin: 0 5px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--acento); color: #111218; font: inherit; font-weight: 700; cursor: pointer; }
+.chica { gap: 6px; padding: 6px 10px; border-radius: 12px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: 0.6; box-shadow: none; animation: none; }
+.chica .punto { width: 6px; height: 6px; }
+.raya { width: 60px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.25); }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }

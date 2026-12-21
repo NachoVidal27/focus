@@ -26,10 +26,26 @@ class Sesion(threading.Thread):
         self.al_terminar = al_terminar  # a quién avisarle cuando está la transcripción final
         self.parar = threading.Event()
         self.audio_cerrado = threading.Event()  # el WAV ya quedó completo en disco
+        self.escucha = None  # existe mientras se graba
+        self.pausada = False
 
     @property
     def grabando(self):
         return self.is_alive() and self.pid is not None and not self.parar.is_set()
+
+    def pausar(self, si):
+        """Off record: lo llama el hilo de las órdenes, para que corte ya aunque Whisper esté ocupado."""
+        if self.escucha is None or not self.grabando:
+            raise RuntimeError("No hay ninguna clase grabándose.")
+        if si == self.pausada:
+            return
+        segundo = round(self.escucha.pausar(si), 1)
+        self.pausada = si
+        if si:
+            self.base.abrir_pausa(self.clase_id, segundo)
+        else:
+            self.base.cerrar_pausa(self.clase_id, segundo)
+        emitir("pausa", clase_id=self.clase_id, activa=si, segundo=segundo)
 
     def _estado(self, estado, **extra):
         emitir("estado", clase_id=self.clase_id, estado=estado, **extra)
@@ -51,6 +67,7 @@ class Sesion(threading.Thread):
         escucha = Escucha(self.pid, self.ruta_audio)
         self.base.estado(self.clase_id, "grabando", audio=str(self.ruta_audio))
         escucha.iniciar()
+        self.escucha = escucha
         log.info("Capturando %s (pid %s)", self.app, self.pid)
         self._estado("grabando", app=self.app)
 
@@ -70,6 +87,8 @@ class Sesion(threading.Thread):
             self.parar.wait(0.05)
         tramos = escucha.terminar()
         self.audio_cerrado.set()
+        if self.pausada:  # terminó la clase sin reanudar
+            self.base.cerrar_pausa(self.clase_id, round(escucha.segundos, 1))
         procesar(tramos)
         self.base.estado(self.clase_id, "procesando", duracion_s=round(escucha.segundos, 1))
         del transcriptor

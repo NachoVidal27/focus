@@ -1,56 +1,131 @@
-// Ventana principal del esqueleto: iniciar una clase, ver el texto en vivo, terminarla y
-// revisar las clases guardadas. Es un primer paso: el diseño completo (panel, botonera, biblioteca)
-// viene después, sobre esta misma base.
+// Ventana principal: el menú lateral, qué pantalla se está viendo y los avisos que llegan del motor.
+// Cada pantalla vive en su archivo: Biblioteca, IniciarClase, Transcripcion y Configuracion.
+// El panel de inicio y el calendario del mockup se suman cuando existan sus datos.
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
+import "./App.css";
+import { ACENTOS, cambiarApariencia, type Apariencia } from "./apariencia";
+import { BarraVentana } from "./BarraVentana";
 import {
-  borrarClase, crearClase, gastoDelMes, listarClases, resumenDe, segmentos, terminarClase,
-  type Clase, type Gasto, type Resumen, type Segmento, type Tema,
+  borrarClase, crearClase, gastoDelMes, guardarAjuste, guardarMarca, leerAjustes, listarClases, marcasDe, materiasDe, numeroDe,
+  pausasDe, resumenDe, segmentos,
+   terminarClase, type Clase, type Gasto,
 } from "./base";
+import {
+  abrirBotonera, cerrarBotonera, escucharAccion, escucharPosicion, mandarEstado, type AccionBotonera, type EstadoBotonera,
+} from "./canalBotonera";
+import { ListaClases, VistaClase, VistaTema, type Abierta } from "./Biblioteca";
 import { Configuracion, type EstadoClave } from "./Configuracion";
-import { dolares, fecha, minuto } from "./formato";
+import { dolares, nombreApp } from "./formato";
+import { IconoBiblioteca, IconoCerrar, IconoConfiguracion } from "./Iconos";
+import { IniciarClase, opcionesDeApp } from "./IniciarClase";
 import { enviar, escucharMotor, type AppConAudio, type EventoMotor } from "./motor";
-import { VistaResumen } from "./Resumen";
+import { ClaseEnVivo, VistaTranscripcion, type Linea } from "./Transcripcion";
 
 type Fase = "inicio" | "cargando" | "grabando" | "procesando";
-type Abierta = { clase: Clase; segmentos: Segmento[]; resumen: Resumen | null; temas: Tema[] };
-type Linea = { inicio_s: number; texto: string };
+type Vista =
+  | { tipo: "lista"; materia: string | null }
+  | { tipo: "clase"; id: number }
+  | { tipo: "tema"; id: number; indice: number }
+  | { tipo: "transcripcion"; id: number }
+  | { tipo: "iniciar" }
+  | { tipo: "vivo" }
+  | { tipo: "configuracion" };
 
-const ZOOM = "Zoom.exe";
+const BIBLIOTECA: Vista = { tipo: "lista", materia: null };
+const idDe = (v: Vista) => ("id" in v ? v.id : null);
 
-const ETIQUETA_ESTADO: Record<string, string> = {
-  grabando: "grabando",
-  procesando: "procesando",
-  lista: "lista",
-  error: "con error",
-};
-
-export default function App() {
+export default function App({ aparienciaInicial }: { aparienciaInicial: Apariencia }) {
+  const [vista, setVista] = useState<Vista>(BIBLIOTECA);
   const [fase, setFase] = useState<Fase>("inicio");
-  const [claseActual, setClaseActual] = useState<number | null>(null);
+  const [enCurso, setEnCurso] = useState<{ id: number; materia: string; app: string } | null>(null);
+  const [ultimaMateria, setUltimaMateria] = useState<string | null>(null);
+  const [terminando, setTerminando] = useState(false);
   const [lineas, setLineas] = useState<Linea[]>([]);
   const [silencio, setSilencio] = useState(false);
-  const [progreso, setProgreso] = useState(0);
+  const [desde, setDesde] = useState(0); // hora (en ms) del segundo 0 de la clase en curso
+  const [pausadaDesde, setPausadaDesde] = useState<number | null>(null);
+  const [marca, setMarca] = useState<EstadoBotonera["marca"]>(null);
+  const [progreso, setProgreso] = useState<{ id: number; porcentaje: number } | null>(null);
   const [apps, setApps] = useState<AppConAudio[]>([]);
-  const [appElegida, setAppElegida] = useState(ZOOM);
-  const [materia, setMateria] = useState("");
+  const [appAudio, setAppAudio] = useState("Zoom.exe");
   const [clases, setClases] = useState<Clase[]>([]);
   const [abierta, setAbierta] = useState<Abierta | null>(null);
-  const [solapa, setSolapa] = useState<"resumen" | "transcripcion">("resumen");
   const [clave, setClave] = useState<EstadoClave>({ estado: "falta" });
   const [gasto, setGasto] = useState<Gasto | null>(null);
-  const [configurando, setConfigurando] = useState(false);
+  const [apariencia, setApariencia] = useState(aparienciaInicial);
   const [error, setError] = useState<string | null>(null);
 
-  // los eventos llegan en una función registrada una sola vez: leemos la clase actual desde una ref
-  const actual = useRef<number | null>(null);
-  actual.current = claseActual;
-  const finDelTexto = useRef<HTMLDivElement>(null);
+  // los eventos llegan en una función registrada una sola vez: leemos lo actual desde referencias
+  const vistaActual = useRef(vista);
+  vistaActual.current = vista;
+  const cursoActual = useRef(enCurso);
+  cursoActual.current = enCurso;
 
-  const claseAbierta = useRef<number | null>(null);
-  claseAbierta.current = abierta?.clase.id ?? null;
+  const posicionBotonera = useRef<string | null>(null);
+  const estadoBotonera: EstadoBotonera = { acento: ACENTOS[apariencia.acento], desde, pausadaDesde, sinAudio: silencio, marca };
+  const botoneraActual = useRef(estadoBotonera);
+  botoneraActual.current = estadoBotonera;
 
-  const refrescarGasto = () => gastoDelMes().then(setGasto).catch((e) => setError(String(e)));
-  const refrescarClases = () => listarClases().then(setClases).catch((e) => setError(String(e)));
+  const mostrarError = (e: unknown) => setError(String(e));
+  const refrescarGasto = () => gastoDelMes().then(setGasto).catch(mostrarError);
+
+  /** Vuelve a leer la lista y, si hay una clase abierta, también sus datos. */
+  async function refrescar() {
+    try {
+      const lista = await listarClases();
+      setClases(lista);
+      const clase = lista.find((c) => c.id === idDe(vistaActual.current));
+      if (!clase) return;
+      const datos = { clase, segmentos: await segmentos(clase.id), marcas: await marcasDe(clase.id), pausas: await pausasDe(clase.id),
+        ...(await resumenDe(clase.id)) };
+      if (idDe(vistaActual.current) === clase.id) setAbierta(datos); // por si mientras tanto se abrió otra
+    } catch (e) {
+      mostrarError(e);
+    }
+  }
+
+  const claseVista = idDe(vista);
+  useEffect(() => {
+    refrescar();
+  }, [claseVista]);
+
+  useEffect(() => {
+    if (fase === "grabando") mandarEstado(botoneraActual.current).catch(mostrarError);
+  }, [fase, apariencia.acento, desde, pausadaDesde, silencio, marca]);
+
+  async function traerVentana() {
+    const ventana = getCurrentWindow();
+    await ventana.unminimize();
+    await ventana.show();
+    await ventana.setFocus();
+  }
+
+  /** Terminó la grabación, bien o mal: vuelve la ventana y se va la botonera. */
+  const guardarBotonera = () => traerVentana().then(cerrarBotonera).catch(mostrarError);
+
+  async function marcar(tipo: "importante" | "repasar") {
+    const clase = cursoActual.current;
+    if (!clase) return;
+    const segundo = (Date.now() - botoneraActual.current.desde) / 1000;
+    let guardada = true;
+    try {
+      await guardarMarca(clase.id, tipo, segundo);
+    } catch (e) {
+      guardada = false;
+      mostrarError(e);
+    }
+    setMarca((previa) => ({ n: (previa?.n ?? 0) + 1, tipo, guardada }));
+  }
+
+  function alApretar(accion: AccionBotonera) {
+    if (accion === "lista") mandarEstado(botoneraActual.current).catch(mostrarError);
+    else if (accion === "pausar" || accion === "reanudar") enviar({ cmd: accion }).catch(mostrarError);
+    else if (accion === "abrir") {
+      setVista({ tipo: "vivo" });
+      traerVentana().catch(mostrarError);
+    } else marcar(accion);
+  }
 
   useEffect(() => {
     const alRecibir = (e: EventoMotor) => {
@@ -67,16 +142,25 @@ export default function App() {
           break;
         }
         case "estado":
-          if (e.estado === "cargando" || e.estado === "grabando") setFase(e.estado);
-          if (e.estado === "procesando") {
-            setFase("procesando");
-            setProgreso(0);
-          }
           if (e.estado === "lista") {
             setFase("inicio");
-            setClaseActual(null);
-            refrescarClases().then(() => abrir(e.clase_id));
-          } else refrescarClases();
+            setEnCurso(null);
+            setProgreso(null);
+          } else setFase(e.estado);
+          if (e.estado === "grabando") {
+            const inicio = Date.now();
+            setDesde(inicio);
+            botoneraActual.current = { ...botoneraActual.current, desde: inicio };
+            // recién al estar la botonera a la vista se minimiza la ventana
+            abrirBotonera(posicionBotonera.current).then(() => getCurrentWindow().minimize()).catch(mostrarError);
+          }
+          if (e.estado === "procesando") {
+            if (cursoActual.current?.id === e.clase_id) guardarBotonera();
+            setProgreso({ id: e.clase_id, porcentaje: 0 });
+            setTerminando(false);
+            if (vistaActual.current.tipo === "vivo") setVista({ tipo: "clase", id: e.clase_id });
+          }
+          refrescar();
           break;
         case "texto":
           setLineas((ls) => [...ls, { inicio_s: e.inicio_s, texto: e.texto }]);
@@ -84,233 +168,203 @@ export default function App() {
         case "aviso":
           setSilencio(e.activo);
           break;
+        case "pausa":
+          setPausadaDesde(e.activa ? botoneraActual.current.desde + e.segundo * 1000 : null);
+          break;
         case "progreso":
           // también llega al retomar una clase que quedó a medias, aunque nos perdimos su "procesando"
           setFase("procesando");
-          setProgreso(e.porcentaje);
+          setProgreso({ id: e.clase_id, porcentaje: e.porcentaje });
           break;
         case "resumen":
           refrescarGasto();
-          if (e.clase_id === claseAbierta.current) abrir(e.clase_id);
+          refrescar();
           break;
         case "clave":
           setClave({ estado: e.estado, mensaje: e.mensaje });
           break;
         case "error":
           setError(e.mensaje);
-          // si la clase ni siquiera arrancó (por ejemplo, la app no estaba abierta), no la guardamos
-          if (e.clase_id !== undefined && e.clase_id === actual.current) {
-            borrarClase(e.clase_id).then(refrescarClases);
-            setClaseActual(null);
+          if (e.clase_id !== undefined) {
             setFase("inicio");
+            setProgreso(null);
+            setTerminando(false);
+            if (e.clase_id === cursoActual.current?.id) {
+              guardarBotonera();
+              // si la clase ni siquiera arrancó (por ejemplo, la app no estaba abierta), no la guardamos
+              borrarClase(e.clase_id).then(refrescar);
+              setEnCurso(null);
+              if (vistaActual.current.tipo === "vivo") setVista({ tipo: "iniciar" });
+            } else refrescar();
           }
           break;
         case "motor_cerrado":
           setError("El motor de transcripción se cerró. Reiniciá Focus.");
+          setFase("inicio");
+          if (cursoActual.current) guardarBotonera();
           break;
       }
     };
-    const dejarDeEscuchar = escucharMotor(alRecibir);
-    enviar({ cmd: "apps" }).catch((e) => setError(String(e)));
-    enviar({ cmd: "clave" }).catch(() => {}); // si falla, ya lo avisó la línea anterior
-    refrescarClases();
+    const escuchas = [
+      escucharMotor(alRecibir),
+      escucharAccion(alApretar),
+      escucharPosicion((p) => {
+        posicionBotonera.current = p;
+        guardarAjuste("botonera", p).catch(mostrarError);
+      }),
+    ];
+    enviar({ cmd: "clave" }).catch(mostrarError);
+    enviar({ cmd: "apps" }).catch(() => {}); // si falla, ya lo avisó la línea anterior
+    leerAjustes().then((a) => {
+      if (a.app_audio) setAppAudio(a.app_audio);
+      posicionBotonera.current = a.botonera ?? null;
+    }).catch(mostrarError);
     refrescarGasto();
     return () => {
-      dejarDeEscuchar.then((f) => f());
+      escuchas.forEach((e) => e.then((f) => f()));
     };
   }, []);
 
-  // ojo: scrollIntoView devuelve una promesa en WebView2 reciente; un efecto de React solo puede
-  // devolver una función de limpieza, así que lo llamamos dentro de llaves para no devolver nada
-  useEffect(() => {
-    finDelTexto.current?.scrollIntoView({ behavior: "smooth" });
-  }, [lineas]);
-
-  async function iniciar() {
+  async function empezar(materia: string, app: string) {
     setError(null);
     setLineas([]);
     setSilencio(false);
-    setAbierta(null);
+    setPausadaDesde(null);
+    setMarca(null);
+    setUltimaMateria(materia);
     try {
-      const id = await crearClase(materia.trim(), appElegida);
-      setClaseActual(id);
+      const id = await crearClase(materia, app);
+      setEnCurso({ id, materia, app });
       setFase("cargando");
-      await enviar({ cmd: "iniciar", clase_id: id, app: appElegida });
+      setVista({ tipo: "vivo" });
+      await enviar({ cmd: "iniciar", clase_id: id, app });
     } catch (e) {
-      setError(String(e));
+      mostrarError(e);
       setFase("inicio");
+      setEnCurso(null);
+      setVista({ tipo: "iniciar" });
     }
   }
 
   async function terminar() {
-    if (claseActual === null) return;
-    await terminarClase(claseActual);
-    await enviar({ cmd: "terminar" });
+    if (!enCurso) return;
+    setTerminando(true);
+    try {
+      await terminarClase(enCurso.id);
+      await enviar({ cmd: "terminar" });
+    } catch (e) {
+      setTerminando(false);
+      mostrarError(e);
+    }
   }
 
-  async function abrir(id: number) {
-    const clase = (await listarClases()).find((c) => c.id === id);
-    if (clase) setAbierta({ clase, segmentos: await segmentos(id), ...(await resumenDe(id)) });
-  }
-
-  const opcionesApps = [
-    ...(apps.some((a) => a.nombre.toLowerCase() === ZOOM.toLowerCase()) ? [] : [{ pid: 0, nombre: ZOOM, sonando: false }]),
-    ...apps,
-  ];
+  const materias = materiasDe(clases);
+  const abiertaVista = abierta && abierta.clase.id === claseVista ? abierta : null;
+  const numero = abiertaVista ? numeroDe(abiertaVista.clase, clases) : 0;
+  const materiaVista = vista.tipo === "lista" ? vista.materia : (abiertaVista?.clase.materia ?? null);
+  const enBiblioteca = vista.tipo === "lista" || claseVista !== null;
+  const enVivo = fase === "cargando" || fase === "grabando";
+  const usado = gasto ? gasto.gastado + gasto.reservado : 0;
 
   return (
-    <div className="marco">
-      <aside className="lateral">
-        <h1>Focus</h1>
-        <h2>Clases</h2>
-        {clases.length === 0 && <p className="tenue">Todavía no hay clases.</p>}
-        <ul className="clases">
-          {clases.map((c) => (
-            <li key={c.id}>
-              <button className={abierta?.clase.id === c.id ? "clase elegida" : "clase"} onClick={() => { setConfigurando(false); abrir(c.id); }}>
-                <span className="clase-nombre">{c.materia || "Sin materia"}</span>
-                <span className="tenue">
-                  {fecha(c.inicio)} · {c.duracion_s ? minuto(c.duracion_s) : "—"}
-                </span>
-                {c.estado && c.estado !== "lista" && <span className={`etiqueta ${c.estado}`}>{ETIQUETA_ESTADO[c.estado]}</span>}
-              </button>
-            </li>
+    <div className="ventana">
+      <BarraVentana enClase={fase === "grabando"} />
+      <div className="cuerpo">
+        <nav className="menu" aria-label="Menú principal">
+          {enVivo && (
+            <Item activo={vista.tipo === "vivo"} abrir={() => setVista({ tipo: "vivo" })}><i className="punto-grabando" />Clase en curso</Item>
+          )}
+          <Item activo={enBiblioteca} abrir={() => setVista(BIBLIOTECA)}><IconoBiblioteca />Biblioteca</Item>
+          {materias.length > 0 && <div className="etiqueta">Materias</div>}
+          {materias.map((m) => (
+            <Item key={m.nombre} suave activo={enBiblioteca && materiaVista === m.nombre} abrir={() => setVista({ tipo: "lista", materia: m.nombre })}>
+              <i className="cuadrado" style={{ background: m.color }} /><span>{m.nombre}</span>
+            </Item>
           ))}
-        </ul>
-        <button className="secundario ajustes" onClick={() => setConfigurando(true)}>Configuración</button>
-      </aside>
+          <div className="empuje" />
+          <Item activo={vista.tipo === "configuracion"} abrir={() => setVista({ tipo: "configuracion" })}><IconoConfiguracion />Configuración</Item>
+        </nav>
 
-      <main className="principal">
-        {error && (
-          <div className="error" role="alert">
-            {error}
-            <button className="cerrar" onClick={() => setError(null)} aria-label="Cerrar aviso">×</button>
-          </div>
-        )}
-
-        {gasto && gasto.gastado + gasto.reservado >= gasto.tope * 0.8 && (
-          <div className="aviso">
-            Ya usaste {dolares(gasto.gastado + gasto.reservado)} de los {dolares(gasto.tope)} de Claude de este mes. Al llegar al
-            tope, los resúmenes se frenan hasta que lo amplíes en Configuración.
-          </div>
-        )}
-
-        {configurando && gasto && (
-          <Configuracion
-            clave={clave}
-            gasto={gasto}
-            alComprobar={() => setClave({ estado: "comprobando" })}
-            alCambiarTope={refrescarGasto}
-            cerrar={() => setConfigurando(false)}
-          />
-        )}
-
-        {!configurando && fase === "inicio" && !abierta && (
-          <section className="tarjeta">
-            <h2>Nueva clase</h2>
-            <label>
-              Materia
-              <input value={materia} onChange={(e) => setMateria(e.target.value)} placeholder="Ej.: Gestión de proyectos" />
-            </label>
-            <label>
-              Escuchar la app
-              <div className="fila">
-                <select value={appElegida} onChange={(e) => setAppElegida(e.target.value)}>
-                  {opcionesApps.map((a) => (
-                    <option key={a.nombre} value={a.nombre}>
-                      {a.nombre.replace(/\.exe$/i, "")}
-                      {a.sonando ? " · sonando" : ""}
-                    </option>
-                  ))}
-                </select>
-                <button className="secundario" onClick={() => enviar({ cmd: "apps" })}>Actualizar</button>
-              </div>
-            </label>
-            <button className="primario" onClick={iniciar}>Iniciar clase</button>
-          </section>
-        )}
-
-        {!configurando && fase === "inicio" && abierta && (
-          <section className="transcripcion">
-            <header className="encabezado">
-              <div>
-                <h2>{abierta.clase.materia || "Sin materia"}</h2>
-                <p className="tenue">
-                  {fecha(abierta.clase.inicio)} · {abierta.clase.app.replace(/\.exe$/i, "")} ·{" "}
-                  {abierta.segmentos[0]?.pasada === "final" ? "transcripción final" : "transcripción en vivo (todavía sin la final)"}
-                </p>
-              </div>
-              <button className="secundario" onClick={() => setAbierta(null)}>Nueva clase</button>
-            </header>
-            <nav className="solapas">
-              <button className={solapa === "resumen" ? "elegida" : ""} onClick={() => setSolapa("resumen")}>Resumen</button>
-              <button className={solapa === "transcripcion" ? "elegida" : ""} onClick={() => setSolapa("transcripcion")}>
-                Transcripción
-              </button>
-            </nav>
-            {solapa === "resumen" ? (
-              <VistaResumen
-                resumen={abierta.resumen}
-                temas={abierta.temas}
-                hayClave={clave.estado === "guardada"}
-                pedir={(express) => enviar({ cmd: "resumir", clase_id: abierta.clase.id, express }).catch((e) => setError(String(e)))}
-                abrirConfiguracion={() => setConfigurando(true)}
-              />
-            ) : (
-              <Lineas lineas={abierta.segmentos} />
-            )}
-          </section>
-        )}
-
-        {!configurando && (fase === "cargando" || fase === "grabando") && (
-          <section className="transcripcion">
-            <header className="encabezado">
-              <div>
-                <h2>{materia || "Clase en curso"}</h2>
-                <p className="tenue">
-                  {fase === "cargando" ? "Preparando la transcripción…" : `Escuchando ${appElegida.replace(/\.exe$/i, "")}`}
-                </p>
-              </div>
-              <button className="primario" onClick={terminar} disabled={fase !== "grabando"}>Terminar clase</button>
-            </header>
-            {silencio && (
-              <div className="aviso">
-                Hace 15 segundos que {appElegida.replace(/\.exe$/i, "")} no suena. ¿Estás en la llamada y con el volumen subido?
-              </div>
-            )}
-            <Lineas lineas={lineas} />
-            <div ref={finDelTexto} />
-          </section>
-        )}
-
-        {!configurando && fase === "procesando" && (
-          <section className="tarjeta">
-            <h2>Preparando la transcripción final</h2>
-            <p className="tenue">
-              El modelo grande vuelve a escuchar la clase completa para que el texto quede más preciso. Podés seguir usando la
-              computadora.
-            </p>
-            <div className="barra" aria-label={`Progreso ${progreso}%`}>
-              <div style={{ width: `${progreso}%` }} />
+        <main key={JSON.stringify(vista)}>
+          {error && (
+            <div className="aviso mal" role="alert">
+              <span>{error}</span>
+              <button onClick={() => setError(null)} aria-label="Cerrar aviso"><IconoCerrar /></button>
             </div>
-            <p className="tenue">{progreso}%</p>
-          </section>
-        )}
-      </main>
+          )}
+          {gasto && usado >= gasto.tope * 0.8 && vista.tipo !== "configuracion" && (
+            <div className="aviso">
+              <span>
+                Ya usaste {dolares(usado)} de los {dolares(gasto.tope)} de Claude de este mes. Al llegar al tope, los resúmenes se
+                pausan hasta que lo amplíes en Configuración.
+              </span>
+            </div>
+          )}
+
+          {vista.tipo === "lista" && (
+            <ListaClases clases={clases} materias={materias} materia={vista.materia}
+              abrir={(id) => setVista({ tipo: "clase", id })} iniciar={() => setVista({ tipo: "iniciar" })} />
+          )}
+          {vista.tipo === "clase" && abiertaVista && (
+            <VistaClase
+              abierta={abiertaVista}
+              numero={numero}
+              progreso={progreso?.id === vista.id ? progreso.porcentaje : null}
+              hayClave={clave.estado === "guardada"}
+              gasto={gasto}
+              pedir={(express) => enviar({ cmd: "resumir", clase_id: vista.id, express }).catch(mostrarError)}
+              volver={() => setVista({ tipo: "lista", materia: abiertaVista.clase.materia || null })}
+              abrirTema={(indice) => setVista({ tipo: "tema", id: vista.id, indice })}
+              abrirTranscripcion={() => setVista({ tipo: "transcripcion", id: vista.id })}
+              abrirConfiguracion={() => setVista({ tipo: "configuracion" })}
+            />
+          )}
+          {vista.tipo === "tema" && abiertaVista && (
+            <VistaTema abierta={abiertaVista} numero={numero} indice={vista.indice}
+              volver={() => setVista({ tipo: "clase", id: vista.id })} abrirTema={(indice) => setVista({ ...vista, indice })} />
+          )}
+          {vista.tipo === "transcripcion" && abiertaVista && (
+            <VistaTranscripcion abierta={abiertaVista} numero={numero} volver={() => setVista({ tipo: "clase", id: vista.id })} />
+          )}
+          {vista.tipo === "iniciar" && (
+            <IniciarClase
+              materias={materias}
+              materiaInicial={ultimaMateria}
+              apps={apps}
+              appInicial={appAudio}
+              ocupada={enVivo ? "Ya hay una clase en curso." : fase === "procesando" ? "Esperá a que termine de procesarse la clase anterior." : null}
+              empezar={empezar}
+              volver={() => setVista(BIBLIOTECA)}
+            />
+          )}
+          {vista.tipo === "vivo" && enCurso && (
+            <ClaseEnVivo materia={enCurso.materia} app={nombreApp(enCurso.app)} cargando={fase === "cargando"} terminando={terminando} pausada={pausadaDesde !== null}
+              silencio={silencio} lineas={lineas} terminar={terminar}
+              pausar={(si) => enviar({ cmd: si ? "pausar" : "reanudar" }).catch(mostrarError)} />
+          )}
+          {vista.tipo === "configuracion" && gasto && (
+            <Configuracion
+              apariencia={apariencia}
+              alCambiarApariencia={(a) => { setApariencia(a); cambiarApariencia(a).catch(mostrarError); }}
+              clave={clave}
+              alComprobar={() => setClave({ estado: "comprobando" })}
+              gasto={gasto}
+              alCambiarTope={refrescarGasto}
+              apps={opcionesDeApp(apps, appAudio)}
+              appAudio={appAudio}
+              alCambiarApp={(app) => { setAppAudio(app); guardarAjuste("app_audio", app).catch(mostrarError); }}
+            />
+          )}
+        </main>
+      </div>
     </div>
   );
 }
 
-function Lineas({ lineas }: { lineas: Linea[] }) {
-  if (lineas.length === 0) return <p className="tenue">Todavía no hay texto.</p>;
+type ItemProps = { activo: boolean; suave?: boolean; abrir: () => void; children: React.ReactNode };
+
+function Item({ activo, suave, abrir, children }: ItemProps) {
   return (
-    <ol className="lineas">
-      {lineas.map((l, i) => (
-        <li key={i}>
-          <span className="minuto">{minuto(l.inicio_s)}</span>
-          <span>{l.texto}</span>
-        </li>
-      ))}
-    </ol>
+    <button className={suave ? "item suave" : "item"} aria-current={activo ? "page" : undefined} onClick={abrir}>{children}</button>
   );
 }

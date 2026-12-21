@@ -73,13 +73,21 @@ class Captura:
 
     ProcTap entrega trocitos de ~10 ms desde un hilo propio. Los guardamos en una cola sin límite:
     mientras Whisper trabaja, el audio se acumula en la cola en vez de perderse.
+
+    En pausa (off record) cada trocito se cambia por silencio apenas llega: lo que se diga no toca
+    ni la cola, ni el WAV, ni Whisper. Hacerlo acá, y no al leer la cola, evita que la pausa llegue
+    tarde cuando Whisper está ocupado.
     """
 
     def __init__(self, pid):
         from proctap import ProcessAudioCapture
 
         self.cola = queue.Queue()
-        self.tap = ProcessAudioCapture(pid, on_data=lambda pcm, _frames: self.cola.put(pcm))
+        self.en_pausa = False
+        self.tap = ProcessAudioCapture(pid, on_data=self._recibir)
+
+    def _recibir(self, pcm, _frames):
+        self.cola.put(bytes(len(pcm)) if self.en_pausa else pcm)
 
     def iniciar(self):
         self.tap.start()
@@ -237,7 +245,8 @@ class Escucha:
         self.wav.setsampwidth(2)
         self.wav.setframerate(HZ)
         self.recibidas = 0
-        self.callada = False  # True mientras la app lleva SILENCIO_AVISO_S sin sonar
+        self.ultimo_sonido = 0  # posición (en muestras) de lo último que sonó
+        self.callada = False    # True mientras la app lleva SILENCIO_AVISO_S sin sonar
         self.t0 = None
 
     def iniciar(self):
@@ -247,6 +256,11 @@ class Escucha:
     @property
     def segundos(self):
         return self.recibidas / HZ
+
+    def pausar(self, si):
+        """Pausa o reanuda, y devuelve el segundo de la clase en que pasó."""
+        self.captura.en_pausa = si
+        return time.monotonic() - self.t0
 
     def paso(self):
         estereo = self.captura.leer_todo()
@@ -258,12 +272,9 @@ class Escucha:
             self.recibidas += len(audio)
             self.wav.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
             self.cortador.agregar(audio)
-
-        ultimos = self.cortador.pendiente[-self.SILENCIO_AVISO_S * HZ:]
-        if self.recibidas > self.SILENCIO_AVISO_S * HZ and not self.callada:
-            self.callada = bool(np.abs(ultimos).max(initial=0) < 1e-4)
-        elif self.callada:
-            self.callada = bool(np.abs(ultimos[-HZ:]).max(initial=0) < 1e-4)
+            if self.captura.en_pausa or np.abs(audio).max() >= 1e-4:  # el silencio de una pausa es a propósito
+                self.ultimo_sonido = self.recibidas
+        self.callada = self.recibidas - self.ultimo_sonido > self.SILENCIO_AVISO_S * HZ
         return self.cortador.tramos_listos()
 
     def terminar(self):

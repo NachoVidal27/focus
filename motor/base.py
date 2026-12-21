@@ -1,7 +1,7 @@
 """Acceso del motor a la base SQLite (decisión 0003).
 
-El motor solo ESCRIBE sus tablas: transcripciones, segmentos, resumenes, temas, lotes y gastos.
-Las tablas clases y ajustes las escribe la app.
+El motor solo ESCRIBE sus tablas: transcripciones, segmentos, pausas, resumenes, temas, lotes y
+gastos. Las tablas clases, marcas y ajustes las escribe la app.
 La estructura (db/migraciones) la aplica la app al arrancar; el motor solo se conecta.
 """
 import json
@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 MIGRACIONES = Path(__file__).parent.parent / "db" / "migraciones"
-TABLAS = {"clases", "transcripciones", "segmentos", "ajustes", "resumenes", "temas", "lotes", "gastos"}
+TABLAS = {"clases", "transcripciones", "segmentos", "marcas", "pausas", "ajustes", "resumenes", "temas", "lotes", "gastos"}
 TOPE_USD = 5.0  # tope mensual si el usuario no eligió otro (la app usa el mismo valor en base.ts)
 
 
@@ -87,6 +87,12 @@ class Base:
             self.con.executemany(
                 "INSERT INTO segmentos (clase_id, pasada, inicio_s, texto) VALUES (?, ?, ?, ?)",
                 [(clase_id, pasada, s, t) for s, t in filas])
+
+    def abrir_pausa(self, clase_id, inicio_s):
+        self._guardar("INSERT INTO pausas (clase_id, inicio_s) VALUES (?, ?)", clase_id, inicio_s)
+
+    def cerrar_pausa(self, clase_id, fin_s):
+        self._guardar("UPDATE pausas SET fin_s = ? WHERE clase_id = ? AND fin_s IS NULL", fin_s, clase_id)
 
     def reemplazar_final(self, clase_id, filas):
         """Guarda la transcripción final de una vez: o queda toda, o no queda nada."""

@@ -1,0 +1,37 @@
+// Iconos lineales de la guía de estilo (estilo Lucide, trazo 1.7). Son los mismos trazos del mockup.
+import type { ReactNode } from "react";
+
+function Icono({ children, tam = 18, trazo = 1.7, lleno }: { children: ReactNode; tam?: number; trazo?: number; lleno?: boolean }) {
+  return (
+    <svg aria-hidden="true" width={tam} height={tam} viewBox="0 0 24 24" fill={lleno ? "currentColor" : "none"} stroke="currentColor"
+      strokeWidth={trazo} strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </svg>
+  );
+}
+
+export const IconoBiblioteca = ({ tam }: { tam?: number }) => (
+  <Icono tam={tam}><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z" /><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z" /></Icono>
+);
+export const IconoConfiguracion = () => (
+  <Icono><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></Icono>
+);
+export const IconoVolver = () => <Icono tam={16} trazo={2}><path d="M15 18l-6-6 6-6" /></Icono>;
+export const IconoSeguir = () => <Icono trazo={2}><path d="M9 18l6-6-6-6" /></Icono>;
+export const IconoBuscar = () => <Icono tam={16} trazo={2}><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></Icono>;
+export const IconoListo = () => <Icono trazo={2.2}><path d="M20 6L9 17l-5-5" /></Icono>;
+export const IconoCerrar = () => <Icono tam={14} trazo={2.2}><path d="M18 6L6 18M6 6l12 12" /></Icono>;
+
+// ---------- botonera y marcas ----------
+type Marca = { tam?: number; lleno?: boolean };
+export const IconoImportante = ({ tam = 20, lleno }: Marca) => (
+  <Icono tam={tam} lleno={lleno}><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z" /></Icono>
+);
+export const IconoRepasar = ({ tam = 20, lleno }: Marca) => (
+  <Icono tam={tam} lleno={lleno}><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /></Icono>
+);
+export const IconoPausa = () => (
+  <Icono tam={20}><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></Icono>
+);
+export const IconoReanudar = () => <Icono tam={20}><path d="M7 4l13 8-13 8z" /></Icono>;
+export const IconoAbrir = () => <Icono><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></Icono>;

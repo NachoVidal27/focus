@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 /// La base vive en la carpeta de configuración de la app (%APPDATA%\uy.focus.app\focus.db).
@@ -36,6 +36,12 @@ fn migraciones() -> Vec<Migration> {
             version: 2,
             description: "resumenes con Claude y control de gasto",
             sql: include_str!("../../../db/migraciones/0002_resumenes.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 3,
+            description: "marcas y pausas de la botonera",
+            sql: include_str!("../../../db/migraciones/0003_marcas_y_pausas.sql"),
             kind: MigrationKind::Up,
         },
     ]
@@ -138,6 +144,12 @@ pub fn run() {
             let motor = arrancar_motor(app.handle())?;
             app.manage(motor);
             Ok(())
+        })
+        // La botonera es otra ventana: sin esto, al cerrar la principal la app seguiría viva detrás de ella.
+        .on_window_event(|ventana, evento| {
+            if ventana.label() == "main" && matches!(evento, WindowEvent::Destroyed) {
+                ventana.app_handle().exit(0);
+            }
         })
         .invoke_handler(tauri::generate_handler![motor_enviar])
         .build(tauri::generate_context!())
