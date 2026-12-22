@@ -8,7 +8,7 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 MIGRACIONES = Path(__file__).parent.parent / "db" / "migraciones"
@@ -119,6 +119,11 @@ class Base:
     def materia(self, clase_id):
         return self._filas("SELECT materia FROM clases WHERE id = ?", clase_id)[0]["materia"]
 
+    def dia_de_clase(self, clase_id):
+        """La fecha (date) en que se dio la clase, en hora local."""
+        inicio = self._filas("SELECT inicio FROM clases WHERE id = ?", clase_id)[0]["inicio"]
+        return date.fromisoformat(inicio[:10])
+
     def transcripcion_final(self, clase_id):
         return [(f["inicio_s"], f["texto"]) for f in self._filas(
             "SELECT inicio_s, texto FROM segmentos WHERE clase_id = ? AND pasada = 'final' ORDER BY inicio_s, id",
@@ -138,8 +143,14 @@ class Base:
     def temas(self, clase_id):
         return self._filas("SELECT * FROM temas WHERE clase_id = ? ORDER BY inicio_s", clase_id)
 
-    def guardar_temas(self, clase_id, temas):
+    def guardar_temas(self, clase_id, temas, fechas=()):
+        """Los temas y las fechas dichas en clase salen del mismo pedido: se guardan juntos."""
         with self._todo_o_nada():
+            self.con.execute("DELETE FROM fechas_detectadas WHERE clase_id = ?", (clase_id,))
+            self.con.executemany(
+                """INSERT INTO fechas_detectadas (clase_id, tipo, titulo, fecha, hora, inicio_s, cita)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                [(clase_id, f["tipo"], f["titulo"], f["fecha"], f["hora"], f["inicio_s"], f["cita"]) for f in fechas])
             self.con.executemany(
                 "INSERT INTO temas (clase_id, inicio_s, fin_s, titulo, es_contenido) VALUES (?, ?, ?, ?, ?)",
                 [(clase_id, t["inicio_s"], t["fin_s"], t["titulo"], t["es_contenido"]) for t in temas])

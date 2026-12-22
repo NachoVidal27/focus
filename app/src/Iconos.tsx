@@ -13,6 +13,12 @@ function Icono({ children, tam = 18, trazo = 1.7, lleno }: { children: ReactNode
 export const IconoBiblioteca = ({ tam }: { tam?: number }) => (
   <Icono tam={tam}><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z" /><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z" /></Icono>
 );
+export const IconoPanel = () => (
+  <Icono><rect x="3" y="3" width="7" height="9" rx="1.5" /><rect x="14" y="3" width="7" height="5" rx="1.5" /><rect x="14" y="12" width="7" height="9" rx="1.5" /><rect x="3" y="16" width="7" height="5" rx="1.5" /></Icono>
+);
+export const IconoCalendario = () => (
+  <Icono><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></Icono>
+);
 export const IconoConfiguracion = () => (
   <Icono><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></Icono>
 );

@@ -1,6 +1,7 @@
 """Todo lo que tiene que ver con hablarle a Claude: la clave, los precios y los dos pedidos.
 
-- Paso 1, Haiku: lee la clase entera (líneas numeradas) y dice en qué línea empieza cada tema.
+- Paso 1, Haiku: lee la clase entera (líneas numeradas), dice en qué línea empieza cada tema y anota
+  las fechas que se dijeron (entregas, parciales...) para sugerirlas en el calendario.
 - Paso 2, Sonnet: lee solo las líneas de un tema y escribe sus puntos clave.
 
 Los dos devuelven JSON con una forma fija ("salida estructurada"): la API garantiza que respeta el
@@ -8,6 +9,7 @@ esquema, así no hay que interpretar texto libre. En lugar de minutos les pedimo
 que son fáciles de verificar; el minuto exacto lo ponemos nosotros.
 """
 import json
+from datetime import date, datetime
 
 import anthropic
 import keyring
@@ -77,8 +79,11 @@ def _objeto(**propiedades):
 
 
 _TEXTO, _ENTERO = {"type": "string"}, {"type": "integer"}
-ESQUEMA_TEMAS = _objeto(temas={"type": "array", "items": _objeto(
-    titulo=_TEXTO, linea_inicio=_ENTERO, es_contenido={"type": "boolean"})})
+TIPOS_FECHA = ["clase", "entrega", "parcial", "otro"]
+ESQUEMA_TEMAS = _objeto(
+    temas={"type": "array", "items": _objeto(titulo=_TEXTO, linea_inicio=_ENTERO, es_contenido={"type": "boolean"})},
+    fechas={"type": "array", "items": _objeto(
+        tipo={"type": "string", "enum": TIPOS_FECHA}, titulo=_TEXTO, fecha=_TEXTO, hora=_TEXTO, linea=_ENTERO)})
 ESQUEMA_RESUMEN = _objeto(idea_central=_TEXTO, puntos={"type": "array", "items": _objeto(
     texto=_TEXTO, ejemplo=_TEXTO, linea=_ENTERO)})
 
@@ -91,7 +96,15 @@ Devolvé los temas en orden. Para cada uno:
 - linea_inicio: número de la línea donde empieza. Cada tema llega hasta donde empieza el siguiente, así que el primero empieza en la primera línea.
 - es_contenido: false si es charla, recreo, problemas técnicos o avisos administrativos; true si es materia de estudio.
 
-Un tema es algo que se estudia por separado: una clase de dos horas suele tener entre 4 y 12. No abras un tema nuevo por un ejemplo o una pregunta sobre el mismo asunto."""
+Un tema es algo que se estudia por separado: una clase de dos horas suele tener entre 4 y 12. No abras un tema nuevo por un ejemplo o una pregunta sobre el mismo asunto.
+
+Además, en fechas, anotá cada fecha futura que el docente da para algo que el estudiante tiene que tener en cuenta: una entrega, un parcial, una clase que se cambia de día, una consulta. Para cada una:
+- tipo: entrega, parcial, clase u otro.
+- titulo: corto, como iría en un calendario ("Entrega TP3", "Segundo parcial").
+- fecha: AAAA-MM-DD. Calculala a partir de la fecha de la clase ("el viernes que viene", "el 26").
+- hora: HH:MM si se dijo, o una cadena vacía.
+- linea: número de la línea donde se dice.
+No anotes fechas pasadas, ejemplos de un ejercicio ni fechas dudosas. Si no hay ninguna, devolvé la lista vacía."""
 
 SISTEMA_RESUMEN = """Escribís el resumen de un tema de una clase universitaria, para que un estudiante lo repase antes del parcial.
 
@@ -117,9 +130,14 @@ def _pedido(modelo, sistema, contenido, esquema):
             "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": esquema}}}
 
 
-def pedido_temas(materia, segmentos):
+_DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def pedido_temas(materia, segmentos, dia_clase):
+    """dia_clase: date. Hace falta para entender "el viernes que viene"."""
     return _pedido(HAIKU, SISTEMA_TEMAS,
-                   f"Materia: {materia or 'sin especificar'}\n\n"
+                   f"Materia: {materia or 'sin especificar'}\n"
+                   f"Fecha de la clase: {_DIAS[dia_clase.weekday()]} {dia_clase.isoformat()}\n\n"
                    f"<transcripcion>\n{numerar(segmentos)}\n</transcripcion>", ESQUEMA_TEMAS)
 
 
@@ -157,6 +175,23 @@ def leer_temas(mensaje, segmentos):
     fines = [*list(por_inicio)[1:], None]
     return [{"inicio_s": inicio, "fin_s": fin, "titulo": t["titulo"], "es_contenido": t["es_contenido"]}
             for (inicio, t), fin in zip(por_inicio.items(), fines)]
+
+
+def leer_fechas(mensaje, segmentos, dia_clase):
+    """-> [{tipo, titulo, fecha, hora, inicio_s, cita}]: solo fechas válidas, de la clase en adelante."""
+    fechas = []
+    for f in leer_json(mensaje).get("fechas", []):
+        try:
+            dia = date.fromisoformat(f["fecha"])
+            hora = datetime.strptime(f["hora"], "%H:%M").strftime("%H:%M") if f["hora"] else None
+        except ValueError:
+            continue
+        if dia < dia_clase or not 0 <= f["linea"] < len(segmentos) or f["tipo"] not in TIPOS_FECHA:
+            continue
+        segundo, cita = segmentos[f["linea"]]
+        fechas.append({"tipo": f["tipo"], "titulo": f["titulo"].strip()[:80], "fecha": dia.isoformat(),
+                       "hora": hora, "inicio_s": segundo, "cita": cita})
+    return fechas
 
 
 def leer_resumen(mensaje, tramo):

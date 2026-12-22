@@ -17,7 +17,12 @@ TEMAS = {"temas": [
     {"titulo": "Saludos", "linea_inicio": 1, "es_contenido": False},
     {"titulo": "Camino crítico", "linea_inicio": 3, "es_contenido": True},
     {"titulo": "Holguras", "linea_inicio": 6, "es_contenido": True},
-    {"titulo": "Inventado", "linea_inicio": 999, "es_contenido": True}]}
+    {"titulo": "Inventado", "linea_inicio": 999, "es_contenido": True}],
+    "fechas": [
+    {"tipo": "entrega", "titulo": "Entrega TP3", "fecha": "2026-12-26", "hora": "", "linea": 4},
+    {"tipo": "parcial", "titulo": "Parcial", "fecha": "2027-01-08", "hora": "19:00", "linea": 7},
+    {"tipo": "otro", "titulo": "Ya pasó", "fecha": "2026-12-01", "hora": "", "linea": 2},
+    {"tipo": "otro", "titulo": "Mal escrita", "fecha": "26/12", "hora": "", "linea": 2}]}
 RESUMEN = {"idea_central": "Idea", "puntos": [{"texto": "Punto", "ejemplo": "", "linea": 1}]}
 
 
@@ -31,6 +36,7 @@ class ClaudeDeMentira:
 
     def __init__(self):
         self.pedidos, self.lotes, self.cancelados, self.terminado = [], {}, [], False
+        self.contenidos = []
         self.motivo = {}  # tema -> stop_reason distinto del normal
         self.messages = Obj(create=self._crear, batches=Obj(
             create=self._lote, cancel=self.cancelados.append, results=lambda i: self.lotes[i],
@@ -44,6 +50,7 @@ class ClaudeDeMentira:
 
     def _crear(self, **pedido):
         self.pedidos.append(pedido["model"])
+        self.contenidos.append(pedido["messages"][0]["content"])
         return self._responder(pedido)
 
     def _lote(self, requests):
@@ -60,7 +67,7 @@ class Resumen(unittest.TestCase):
         crear_base(Path(carpeta.name) / "p.db")
         self.base = Base(Path(carpeta.name) / "p.db")
         self.addCleanup(self.base.con.close)
-        self.base._guardar("INSERT INTO clases (id, materia, app, inicio) VALUES (1, 'Gestión', 'Zoom.exe', '')")
+        self.base._guardar("INSERT INTO clases (id, materia, app, inicio) VALUES (1, 'Gestión', 'Zoom.exe', '2026-12-21T19:00:00-03:00')")
         self.base.reemplazar_final(1, [(i * 10.0, f"frase {i}") for i in range(9)])
         self.claude = ClaudeDeMentira()
         self.r = Resumidor(self.base, crear_cliente=lambda clave=None: self.claude)
@@ -70,6 +77,14 @@ class Resumen(unittest.TestCase):
 
     def estado(self):
         return self.base._filas("SELECT * FROM resumenes WHERE clase_id = 1")[0]
+
+    def test_anota_las_fechas_dichas_en_clase(self):
+        self.r.resumir(1, express=True)
+        fechas = self.base._filas("SELECT tipo, titulo, fecha, hora, inicio_s, cita FROM fechas_detectadas ORDER BY fecha")
+        self.assertEqual([tuple(f) for f in fechas], [
+            ("entrega", "Entrega TP3", "2026-12-26", None, 40.0, "frase 4"),
+            ("parcial", "Parcial", "2027-01-08", "19:00", 70.0, "frase 7")])  # sin la pasada ni la mal escrita
+        self.assertIn("lunes 2026-12-21", self.claude.contenidos[0])
 
     def test_express(self):
         self.r.resumir(1, express=True)

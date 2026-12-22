@@ -1,29 +1,37 @@
 // Ventana principal: el menú lateral, qué pantalla se está viendo y los avisos que llegan del motor.
-// Cada pantalla vive en su archivo: Biblioteca, IniciarClase, Transcripcion y Configuracion.
-// El panel de inicio y el calendario del mockup se suman cuando existan sus datos.
+// Cada pantalla vive en su archivo: Panel, Calendario, Biblioteca, IniciarClase, Transcripcion y Configuracion.
+// Acá también corren los recordatorios: Focus queda en la bandeja y esta ventana sigue viva aunque no se vea.
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { disable as noArrancarConWindows, enable as arrancarConWindows, isEnabled as arrancaConWindows } from "@tauri-apps/plugin-autostart";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { useEffect, useRef, useState } from "react";
 import "./App.css";
 import { ACENTOS, cambiarApariencia, type Apariencia } from "./apariencia";
 import { BarraVentana } from "./BarraVentana";
 import {
-  borrarClase, crearClase, gastoDelMes, guardarAjuste, guardarMarca, leerAjustes, listarClases, marcasDe, materiasDe, numeroDe,
-  pausasDe, resumenDe, segmentos,
-   terminarClase, type Clase, type Gasto,
+  avisarUnaVez, borrarClase, borrarEvento, crearClase, descartarFecha, fechasPendientes, gastoDelMes, guardarAjuste, guardarEvento, guardarMarca,
+  leerAjustes, listarClases, listarEventos, listarHorarios, listarMaterias, marcasDe, numeroDe, pausasDe, resumenDe, segmentos,
+  terminarClase, type Clase, type FechaDetectada, type Gasto,
 } from "./base";
+import { Calendario, FormEvento, type Agenda, type Borrador } from "./Calendario";
+import { diasHasta, fechaDe, leerDias, recordatoriosDeAhora } from "./fechas";
+import { MateriasYHorarios, Recordatorios } from "./Materias";
+import { Panel } from "./Panel";
 import {
   abrirBotonera, cerrarBotonera, escucharAccion, escucharPosicion, mandarEstado, type AccionBotonera, type EstadoBotonera,
 } from "./canalBotonera";
 import { ListaClases, VistaClase, VistaTema, type Abierta } from "./Biblioteca";
 import { Configuracion, type EstadoClave } from "./Configuracion";
 import { dolares, nombreApp } from "./formato";
-import { IconoBiblioteca, IconoCerrar, IconoConfiguracion } from "./Iconos";
+import { IconoBiblioteca, IconoCalendario, IconoCerrar, IconoConfiguracion, IconoPanel } from "./Iconos";
 import { IniciarClase, opcionesDeApp } from "./IniciarClase";
 import { enviar, escucharMotor, type AppConAudio, type EventoMotor } from "./motor";
 import { ClaseEnVivo, VistaTranscripcion, type Linea } from "./Transcripcion";
 
 type Fase = "inicio" | "cargando" | "grabando" | "procesando";
 type Vista =
+  | { tipo: "panel" }
+  | { tipo: "calendario" }
   | { tipo: "lista"; materia: string | null }
   | { tipo: "clase"; id: number }
   | { tipo: "tema"; id: number; indice: number }
@@ -33,10 +41,18 @@ type Vista =
   | { tipo: "configuracion" };
 
 const BIBLIOTECA: Vista = { tipo: "lista", materia: null };
+const PANEL: Vista = { tipo: "panel" };
+const SIN_AGENDA: Agenda = { materias: [], horarios: [], eventos: [], pendientes: [] };
+type Toast = { clave: string; titulo: string; cuerpo: string; materia?: string };
 const idDe = (v: Vista) => ("id" in v ? v.id : null);
 
 export default function App({ aparienciaInicial }: { aparienciaInicial: Apariencia }) {
-  const [vista, setVista] = useState<Vista>(BIBLIOTECA);
+  const [vista, setVista] = useState<Vista>(PANEL);
+  const [agenda, setAgenda] = useState<Agenda>(SIN_AGENDA);
+  const [ajustes, setAjustes] = useState<Record<string, string>>({});
+  const [borrador, setBorrador] = useState<Borrador | null>(null);
+  const [conWindows, setConWindows] = useState<boolean | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
   const [fase, setFase] = useState<Fase>("inicio");
   const [enCurso, setEnCurso] = useState<{ id: number; materia: string; app: string } | null>(null);
   const [ultimaMateria, setUltimaMateria] = useState<string | null>(null);
@@ -73,6 +89,35 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   botoneraActual.current = estadoBotonera;
 
   const mostrarError = (e: unknown) => setError(String(e));
+  const agendaActual = useRef(agenda);
+  agendaActual.current = agenda;
+  const ajustesActuales = useRef(ajustes);
+  ajustesActuales.current = ajustes;
+  const avisar = (t: Toast) => setToasts((ts) => [...ts.filter((x) => x.clave !== t.clave), t].slice(-3));
+
+  async function refrescarAgenda() {
+    try {
+      const [materias, horarios, eventos, pendientes] = await Promise.all([
+        listarMaterias(), listarHorarios(), listarEventos(), fechasPendientes(fechaDe(new Date())),
+      ]);
+      setAgenda({ materias, horarios, eventos, pendientes });
+    } catch (e) {
+      mostrarError(e);
+    }
+  }
+
+  const refrescarAjustes = () => leerAjustes().then(setAjustes).catch(mostrarError);
+
+  /** Cada medio minuto: ¿hay que avisar algo? Cada aviso sale una sola vez (lo anota la tabla avisos). */
+  async function revisarRecordatorios() {
+    const a = agendaActual.current;
+    const lista = recordatoriosDeAhora(a.eventos, a.materias, a.horarios, leerDias(ajustesActuales.current.aviso_dias));
+    for (const r of lista) {
+      if (!(await avisarUnaVez(r.clave))) continue;
+      if (await isPermissionGranted()) sendNotification({ title: r.titulo, body: r.cuerpo });
+      avisar({ clave: r.clave, titulo: r.titulo, cuerpo: r.cuerpo, materia: r.clase?.materia.nombre });
+    }
+  }
   const refrescarGasto = () => gastoDelMes().then(setGasto).catch(mostrarError);
 
   /** Vuelve a leer la lista y, si hay una clase abierta, también sus datos. */
@@ -94,6 +139,29 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   useEffect(() => {
     refrescar();
   }, [claseVista]);
+
+  useEffect(() => {
+    refrescarAgenda();
+    refrescarAjustes();
+    isPermissionGranted().then((si) => { if (!si) return requestPermission(); }).catch(() => {});
+    // arrancar con Windows viene prendido en el instalador; en desarrollo no, porque abriría una ventana sin la página
+    arrancaConWindows().then(async (si) => {
+      const a = await leerAjustes();
+      if (!si && !a.con_windows && import.meta.env.PROD) {
+        await arrancarConWindows();
+        await guardarAjuste("con_windows", "1");
+        si = true;
+      }
+      setConWindows(si);
+    }).catch(() => setConWindows(null));
+    const reloj = setInterval(() => revisarRecordatorios().catch(() => {}), 30_000);
+    return () => clearInterval(reloj);
+  }, []);
+
+  // apenas se carga la agenda, se revisa una vez (por si Focus arrancó justo antes de una clase)
+  useEffect(() => {
+    if (agenda !== SIN_AGENDA) revisarRecordatorios().catch(() => {});
+  }, [agenda]);
 
   useEffect(() => {
     if (fase === "grabando") mandarEstado(botoneraActual.current).catch(mostrarError);
@@ -230,6 +298,11 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           refrescarGasto();
           refrescar();
           break;
+        case "fechas":
+          refrescarAgenda();
+          avisar({ clave: `fechas:${e.clase_id}`, titulo: e.cantidad === 1 ? "Se dijo una fecha en clase" : `Se dijeron ${e.cantidad} fechas en clase`,
+            cuerpo: "Revisalas en el calendario para agregarlas o descartarlas." });
+          break;
         case "clave":
           setClave({ estado: e.estado, mensaje: e.mensaje });
           break;
@@ -312,7 +385,32 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     }
   }
 
-  const materias = materiasDe(clases);
+  const materias = agenda.materias;
+  const diasAviso = leerDias(ajustes.aviso_dias);
+
+  function nombreDeClase(claseId: number) {
+    const c = clases.find((x) => x.id === claseId);
+    if (!c) return "";
+    const dias = -diasHasta(c.inicio.slice(0, 10));
+    return `${c.materia || "Sin materia"}, ${dias === 0 ? "hoy" : dias === 1 ? "ayer" : `hace ${dias} días`}`;
+  }
+
+  async function guardar(b: Borrador) {
+    try {
+      await guardarEvento(b);
+      setBorrador(null);
+      await refrescarAgenda();
+    } catch (e) {
+      mostrarError(e);
+    }
+  }
+
+  const descartar = (f: FechaDetectada) => descartarFecha(f.id).then(refrescarAgenda).catch(mostrarError);
+  const iniciarDesde = (materia: string | null) => {
+    if (materia) setUltimaMateria(materia);
+    setVista({ tipo: "iniciar" });
+  };
+  const abrirHorarios = () => setVista({ tipo: "configuracion" });
   const abiertaVista = abierta && abierta.clase.id === claseVista ? abierta : null;
   const numero = abiertaVista ? numeroDe(abiertaVista.clase, clases) : 0;
   const materiaVista = vista.tipo === "lista" ? vista.materia : (abiertaVista?.clase.materia ?? null);
@@ -328,7 +426,9 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           {enVivo && (
             <Item activo={vista.tipo === "vivo"} abrir={() => setVista({ tipo: "vivo" })}><i className="punto-grabando" />Clase en curso</Item>
           )}
-          <Item activo={enBiblioteca} abrir={() => setVista(BIBLIOTECA)}><IconoBiblioteca />Biblioteca</Item>
+          <Item activo={vista.tipo === "panel"} abrir={() => setVista(PANEL)}><IconoPanel />Panel</Item>
+          <Item activo={enBiblioteca && materiaVista === null} abrir={() => setVista(BIBLIOTECA)}><IconoBiblioteca />Biblioteca</Item>
+          <Item activo={vista.tipo === "calendario"} abrir={() => setVista({ tipo: "calendario" })}><IconoCalendario />Calendario</Item>
           {materias.length > 0 && <div className="etiqueta">Materias</div>}
           {materias.map((m) => (
             <Item key={m.nombre} suave activo={enBiblioteca && materiaVista === m.nombre} abrir={() => setVista({ tipo: "lista", materia: m.nombre })}>
@@ -355,6 +455,15 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
             </div>
           )}
 
+          {vista.tipo === "panel" && (
+            <Panel agenda={agenda} clases={clases} appAudio={appAudio} enClase={enVivo || fase === "procesando"} nombreDeClase={nombreDeClase}
+              iniciar={iniciarDesde} abrirClase={(id) => setVista({ tipo: "clase", id })} editar={setBorrador} descartar={descartar}
+              abrirHorarios={abrirHorarios} />
+          )}
+          {vista.tipo === "calendario" && (
+            <Calendario agenda={agenda} nombreDeClase={nombreDeClase} diasAviso={diasAviso} editar={setBorrador} descartar={descartar}
+              abrirHorarios={abrirHorarios} />
+          )}
           {vista.tipo === "lista" && (
             <ListaClases clases={clases} materias={materias} materia={vista.materia}
               abrir={(id) => setVista({ tipo: "clase", id })} iniciar={() => setVista({ tipo: "iniciar" })} />
@@ -388,7 +497,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
               appInicial={appAudio}
               ocupada={enVivo ? "Ya hay una clase en curso." : fase === "procesando" ? "Esperá a que termine de procesarse la clase anterior." : null}
               empezar={empezar}
-              volver={() => setVista(BIBLIOTECA)}
+              volver={() => setVista(PANEL)}
             />
           )}
           {vista.tipo === "vivo" && enCurso && (
@@ -410,8 +519,43 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
               alCambiarApp={(app) => { setAppAudio(app); guardarAjuste("app_audio", app).catch(mostrarError); }}
             />
           )}
+          {vista.tipo === "configuracion" && (
+            <div className="ajustes">
+              <MateriasYHorarios materias={materias} horarios={agenda.horarios} semestre={ajustes.semestre}
+                cambio={() => { refrescarAgenda(); refrescarAjustes(); }} error={mostrarError} />
+              <Recordatorios dias={diasAviso.join(", ")}
+                alCambiarDias={(t) => guardarAjuste("aviso_dias", leerDias(t).join(",")).then(refrescarAjustes).catch(mostrarError)}
+                conWindows={conWindows}
+                alCambiarWindows={(si) => (si ? arrancarConWindows() : noArrancarConWindows())
+                  .then(() => guardarAjuste("con_windows", si ? "1" : "0")).then(() => setConWindows(si)).catch(mostrarError)} />
+            </div>
+          )}
         </main>
       </div>
+
+      {borrador && (
+        <FormEvento agenda={agenda} borrador={borrador} guardar={guardar} cerrar={() => setBorrador(null)}
+          borrar={(id) => borrarEvento(id).then(() => { setBorrador(null); return refrescarAgenda(); }).catch(mostrarError)} />
+      )}
+
+      {toasts.length > 0 && (
+        <div className="toasts" role="status">
+          {toasts.map((t) => (
+            <div key={t.clave} className="toast">
+              <div className="fila-texto"><b>{t.titulo}</b><small>{t.cuerpo}</small></div>
+              <div className="botones">
+                {t.materia && !enVivo && (
+                  <button className="primario chico" onClick={() => { setToasts((ts) => ts.filter((x) => x !== t)); iniciarDesde(t.materia!); }}>Iniciar sesión</button>
+                )}
+                {t.clave.startsWith("fechas:") && vista.tipo !== "calendario" && (
+                  <button className="secundario chico" onClick={() => { setToasts((ts) => ts.filter((x) => x !== t)); setVista({ tipo: "calendario" }); }}>Ver</button>
+                )}
+                <button aria-label="Cerrar aviso" onClick={() => setToasts((ts) => ts.filter((x) => x !== t))}><IconoCerrar /></button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -128,11 +128,15 @@ class Resumidor(threading.Thread):
                                 f"US$ {gastado:.2f} de los US$ {tope:.2f} del mes. Para seguir, ampliá el tope.")
 
     def _detectar_temas(self, cliente, clase_id, materia, segmentos):
-        pedido = claude.pedido_temas(materia, segmentos)
+        dia = self.base.dia_de_clase(clase_id)
+        pedido = claude.pedido_temas(materia, segmentos, dia)
         self._frenar_si_pasa(claude.estimar(pedido))
         mensaje = cliente.messages.create(**pedido)
         self.base.anotar_gasto(clase_id, "temas", *self._cobro(mensaje, claude.HAIKU))
-        self.base.guardar_temas(clase_id, claude.leer_temas(mensaje, segmentos))
+        fechas = claude.leer_fechas(mensaje, segmentos, dia)
+        self.base.guardar_temas(clase_id, claude.leer_temas(mensaje, segmentos), fechas)
+        if fechas:
+            emitir("fechas", clase_id=clase_id, cantidad=len(fechas))
 
     @staticmethod
     def _tramo(tema, segmentos):

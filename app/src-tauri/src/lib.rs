@@ -1,8 +1,10 @@
-//! Parte nativa de Focus (Rust). Por ahora hace dos cosas:
+//! Parte nativa de Focus (Rust). Hace tres cosas:
 //!   1. Crea o actualiza la base SQLite al arrancar (plugin SQL + migraciones de db/migraciones).
 //!   2. Arranca el motor de Python como programa hijo ("sidecar") y hace de puente:
 //!      las órdenes de la ventana van al stdin del motor, y cada línea JSON que el motor
 //!      escribe en stdout llega a la ventana como un evento "motor" (decisión 0003).
+//!   3. Deja Focus en la bandeja de Windows al cerrar la ventana, para que los recordatorios
+//!      lleguen aunque no lo tengas abierto, y puede arrancarlo con Windows (decisión 0006).
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -11,11 +13,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 /// La base vive en la carpeta de configuración de la app (%APPDATA%\uy.focus.app\focus.db).
 const BASE: &str = "sqlite:focus.db";
+/// Lo que Windows le pasa a Focus cuando lo arranca al iniciar sesión.
+const OCULTO: &str = "--oculto";
 
 /// El motor corriendo: su entrada (para mandarle órdenes) y el proceso (para cerrarlo al salir).
 struct Motor {
@@ -42,6 +49,12 @@ fn migraciones() -> Vec<Migration> {
             version: 3,
             description: "marcas y pausas de la botonera",
             sql: include_str!("../../../db/migraciones/0003_marcas_y_pausas.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 4,
+            description: "materias, horarios, eventos y fechas detectadas",
+            sql: include_str!("../../../db/migraciones/0004_calendario.sql"),
             kind: MigrationKind::Up,
         },
     ]
@@ -115,6 +128,38 @@ fn motor_enviar(orden: Value, motor: State<Motor>) -> Result<(), String> {
     entrada.flush().map_err(|e| e.to_string())
 }
 
+/// Muestra la ventana principal, venga de donde venga (bandeja, segundo doble clic en el ícono...).
+fn mostrar(app: &AppHandle) {
+    if let Some(ventana) = app.get_webview_window("main") {
+        let _ = ventana.unminimize();
+        let _ = ventana.show();
+        let _ = ventana.set_focus();
+    }
+}
+
+/// El ícono al lado del reloj: un clic abre Focus; el menú tiene la única forma de cerrarlo del todo.
+fn crear_bandeja(app: &AppHandle) -> tauri::Result<()> {
+    let abrir = MenuItem::with_id(app, "abrir", "Abrir Focus", true, None::<&str>)?;
+    let salir = MenuItem::with_id(app, "salir", "Salir de Focus", true, None::<&str>)?;
+    TrayIconBuilder::with_id("bandeja")
+        .icon(app.default_window_icon().cloned().expect("ícono de la app"))
+        .tooltip("Focus")
+        .menu(&Menu::with_items(app, &[&abrir, &salir])?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, evento| match evento.id.as_ref() {
+            "abrir" => mostrar(app),
+            "salir" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|bandeja, evento| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = evento {
+                mostrar(bandeja.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
 /// Al cerrar la app: cerramos la entrada del motor, que entonces corta la captura y guarda bien el
 /// audio. Si en 15 segundos no terminó, lo cerramos a la fuerza.
 fn cerrar_motor(motor: &Motor) {
@@ -134,6 +179,11 @@ fn cerrar_motor(motor: &Motor) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Si Focus ya está corriendo (por ejemplo en la bandeja), abrirlo de nuevo muestra el que hay:
+        // dos copias tendrían dos motores escribiendo la misma base.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _carpeta| mostrar(app)))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![OCULTO])))
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations(BASE, migraciones())
@@ -143,12 +193,26 @@ pub fn run() {
             // El plugin SQL ya aplicó las migraciones (está en "preload"), así que el motor encuentra las tablas.
             let motor = arrancar_motor(app.handle())?;
             app.manage(motor);
+            crear_bandeja(app.handle())?;
+            // Al arrancar con Windows queda solo en la bandeja; abierto a mano, se muestra.
+            if !std::env::args().any(|a| a == OCULTO) {
+                mostrar(app.handle());
+            }
             Ok(())
         })
         // La botonera es otra ventana: sin esto, al cerrar la principal la app seguiría viva detrás de ella.
         .on_window_event(|ventana, evento| {
-            if ventana.label() == "main" && matches!(evento, WindowEvent::Destroyed) {
-                ventana.app_handle().exit(0);
+            if ventana.label() != "main" {
+                return;
+            }
+            match evento {
+                // La X no cierra: esconde la ventana y Focus sigue en la bandeja, avisando.
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = ventana.hide();
+                }
+                WindowEvent::Destroyed => ventana.app_handle().exit(0),
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![motor_enviar])

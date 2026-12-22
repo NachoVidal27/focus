@@ -19,6 +19,11 @@
     "core:window:allow-show",
     "core:window:allow-set-position",
     "core:window:allow-destroy",
-    "core:webview:allow-create-webview-window"
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-hide",
+    "notification:default",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled"
   ]
 }

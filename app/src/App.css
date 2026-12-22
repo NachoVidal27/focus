@@ -261,3 +261,138 @@ mark.actual { background: var(--acento); color: var(--sobre-acento); }
 @media (max-width: 1099px) {
   .dos-columnas, .ajustes { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- panel de inicio y calendario (decisión 0006; mockups Main y Calendario) ---------- */
+.encabezado { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.encabezado .botones { align-items: center; }
+.primario.chico { height: 40px; padding: 0 16px; }
+.secundario.chico { height: 36px; padding: 0 14px; font-size: 13px; }
+.secundario.icono { width: 40px; padding: 0; }
+.secundario.peligro { color: var(--mal); }
+.enlace { color: var(--acento-texto); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.cuadrado.chico, .etiqueta .cuadrado { width: 10px; height: 10px; display: inline-block; vertical-align: -1px; margin-right: 8px; }
+.punto { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+/* la pastilla de color de materia: fondo tenue y raya a la izquierda */
+.pastilla-color, .bloque { --color: var(--acento); background: color-mix(in srgb, var(--color) 20%, transparent); box-shadow: inset 3px 0 0 var(--color); color: var(--texto); text-align: left; }
+.pastilla-color { display: block; width: 100%; padding: 2px 7px; border-radius: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.pastilla-color:hover, button.bloque:hover { background: color-mix(in srgb, var(--color) 32%, transparent); }
+
+/* próxima clase */
+.proxima { display: flex; align-items: stretch; gap: 28px; padding: 22px 24px; }
+.proxima .divisor { width: 1px; background: var(--borde); flex-shrink: 0; }
+.proxima-clase { flex: 1.2; display: flex; flex-direction: column; align-items: flex-start; }
+.nombre-proxima { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; margin-top: 12px; line-height: 1.15; }
+.cuando { font-size: 15px; color: var(--secundario); margin-top: 6px; }
+.proxima-clase .primario { margin-top: 20px; gap: 9px; }
+.para-repasar { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.repaso { display: flex; gap: 12px; align-items: flex-start; text-align: left; }
+.repaso svg { flex-shrink: 0; margin-top: 2px; color: var(--secundario); }
+.repaso.importante svg { color: var(--acento-texto); }
+.repaso b, .repaso small { display: block; }
+.repaso b { font-weight: 500; }
+.repaso small { font-size: 13px; color: var(--ayuda); margin-top: 2px; }
+.repaso:hover b { text-decoration: underline; text-underline-offset: 2px; }
+.cuenta { width: 150px; flex-shrink: 0; display: flex; flex-direction: column; justify-content: center; }
+.reloj-grande { font-size: 52px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; margin: 10px 0 6px; font-variant-numeric: tabular-nums; }
+.proxima.vacia { align-items: center; justify-content: space-between; }
+.proxima.vacia p { margin-top: 6px; max-width: 520px; }
+
+.panel-abajo { display: flex; gap: 16px; align-items: stretch; }
+.panel-izquierda { flex: 2; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.panel-izquierda .titulo-tarjeta { align-items: baseline; margin-bottom: 12px; }
+.ultima { display: flex; align-items: center; gap: 12px; padding: 16px 24px; }
+.ultima .fila-texto b { display: block; font-size: 16px; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ultima .fila-texto small { display: block; font-size: 14px; color: var(--secundario); margin-top: 4px; }
+.proximos { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.proximos h2 { margin-bottom: 6px; }
+.evento-proximo { display: flex; gap: 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--borde); text-align: left; }
+.evento-proximo:disabled { opacity: 1; cursor: default; }
+.evento-proximo:not(:disabled):hover b { text-decoration: underline; text-underline-offset: 2px; }
+.cuantos { width: 44px; flex-shrink: 0; text-align: center; }
+.cuantos b { display: block; font-size: 22px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.cuantos small { display: block; min-height: 16px; font-size: 11px; font-weight: 600; color: var(--ayuda); margin-top: 3px; text-transform: uppercase; letter-spacing: 0.06em; }
+.evento-proximo span b { display: block; font-size: 15px; }
+.evento-proximo span small { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--secundario); margin-top: 3px; }
+.proximos .detectada { margin-top: 14px; }
+.proximos > .ayuda { margin-top: 10px; }
+
+/* semana: horas a la izquierda y una columna por día */
+.semana { display: grid; grid-template-columns: 44px repeat(7, minmax(0, 1fr)); column-gap: 6px; }
+.cabeza-dia { display: flex; align-items: baseline; gap: 5px; height: 28px; padding-left: 4px; font-size: 12px; font-weight: 600; color: var(--ayuda); }
+.cabeza-dia span { font-size: 18px; font-variant-numeric: tabular-nums; color: var(--cuerpo); }
+.cabeza-dia span.hoy { color: var(--acento-texto); }
+.todo-el-dia { display: flex; flex-direction: column; gap: 2px; padding-bottom: 4px; min-width: 0; }
+.horas { position: relative; }
+.horas span { position: absolute; right: 6px; font-size: 11px; font-weight: 500; color: var(--ayuda); font-variant-numeric: tabular-nums; }
+.columna-dia { position: relative; border-radius: 6px; background-image: linear-gradient(to bottom, var(--borde) 0, var(--borde) 1px, transparent 1px); }
+.columna-dia.hoy { background-color: var(--suave); }
+.columna-dia.pasado { opacity: 0.8; }
+.bloque { position: absolute; left: 3px; right: 3px; overflow: hidden; padding: 5px 7px; border-radius: 7px; }
+.bloque b { display: block; font-size: 12px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bloque small { display: block; font-size: 11px; color: var(--secundario); margin-top: 2px; }
+.bloque.chico { padding: 3px 7px; }
+
+/* calendario */
+.calendario { flex: 1 0 auto; min-height: 520px; display: flex; gap: 16px; }
+.grilla-calendario { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; }
+.calendario aside { width: 300px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px; }
+.mes { flex: 1; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.mes > .etiqueta { padding: 0 0 2px 8px; }
+.celda { display: flex; flex-direction: column; gap: 3px; min-width: 0; min-height: 84px; padding: 6px 8px; border-radius: 8px; overflow: hidden; background: var(--suave); }
+.celda.hoy { background: var(--activo); box-shadow: inset 0 0 0 1px var(--acento); }
+.celda.afuera { opacity: 0.55; }
+.numero-dia { font-size: 13px; font-weight: 700; color: var(--cuerpo); }
+.celda.hoy .numero-dia { color: var(--acento-texto); }
+.detectada { display: flex; flex-direction: column; gap: 8px; padding: 18px 20px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acento) 40%, transparent); }
+.detectada .etiqueta { display: flex; align-items: center; gap: 8px; color: var(--cuerpo); }
+.detectada .etiqueta i { width: 8px; height: 8px; border-radius: 50%; background: var(--acento); }
+.detectada .botones { margin-top: 4px; }
+.recordatorios { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }
+.renglon-evento { display: flex; gap: 10px; text-align: left; }
+.renglon-evento .cuadrado { margin-top: 5px; flex-shrink: 0; }
+.renglon-evento b, .renglon-evento small { display: block; }
+.renglon-evento b { font-size: 14px; }
+.renglon-evento small { font-size: 13px; color: var(--ayuda); }
+.renglon-evento:hover b { text-decoration: underline; text-underline-offset: 2px; }
+.pie-tarjeta { padding-top: 10px; border-top: 1px solid var(--borde); }
+
+/* cargar un evento */
+.velo { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(0, 0, 0, 0.35); animation: aparecer 0.15s ease-out; }
+.dialogo { width: min(480px, calc(100vw - 48px)); display: flex; flex-direction: column; gap: 14px; background: var(--ventana); backdrop-filter: blur(40px); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45); }
+.dialogo label { display: flex; flex-direction: column; gap: 6px; }
+.dialogo .en-linea { margin-top: 0; }
+.dialogo .en-linea label { flex: 1; }
+.dialogo .titulo-tarjeta button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--secundario); }
+.dialogo .pie { padding-top: 4px; gap: 8px; }
+
+/* materias y horarios en Ajustes */
+.ajustes + .ajustes { margin-top: -2px; align-items: start; }
+.semestre { align-items: center; margin-top: 0; }
+.semestre .nombre-campo { margin-right: 4px; }
+.fila-materia { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--borde); }
+.fila-materia .en-linea { margin-top: 0; align-items: center; }
+.muestra-color { width: 22px; height: 22px; flex-shrink: 0; border-radius: 6px; }
+.horarios { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chip.horario { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; font-size: 13px; }
+.chip.horario button { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--secundario); }
+.chip.horario button:hover { background: var(--activo); }
+.agregar-horario { margin-top: 0; }
+.agregar-horario .campo { flex: 0 1 auto; height: 32px; padding: 0 8px; font-size: 13px; }
+.campo.corto { width: 90px; text-align: center; }
+.interruptor { width: 20px; height: 20px; accent-color: var(--acento); flex-shrink: 0; }
+
+/* avisos abajo a la derecha (guía de estilo) */
+.toasts { position: fixed; right: 20px; bottom: 20px; z-index: 30; display: flex; flex-direction: column; gap: 10px; width: 360px; }
+.toast { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--borde); background: var(--ventana); backdrop-filter: blur(40px); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4); animation: aparecer 0.2s ease-out; }
+.toast .fila-texto b, .toast .fila-texto small { display: block; }
+.toast .fila-texto small { font-size: 13px; color: var(--secundario); margin-top: 2px; }
+.toast .botones { justify-content: flex-end; align-items: center; }
+.toast .botones > button:last-child { width: 28px; height: 28px; display: grid; place-items: center; color: var(--secundario); }
+
+@media (max-width: 1099px) {
+  .proxima { flex-wrap: wrap; }
+  .proxima .divisor, .cuenta { display: none; }
+  .panel-abajo, .calendario { flex-direction: column; }
+  .calendario aside { width: auto; }
+}

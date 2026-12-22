@@ -1,5 +1,6 @@
 // Lectura de la base SQLite desde la ventana (decisión 0003).
-// La app solo ESCRIBE las tablas clases, marcas y ajustes; todas las demás las escribe el motor.
+// La app solo ESCRIBE clases, marcas, ajustes, materias, horarios, eventos, fechas_descartadas y avisos;
+// todas las demás las escribe el motor.
 import Database from "@tauri-apps/plugin-sql";
 
 let conexion: Promise<Database> | null = null;
@@ -30,6 +31,7 @@ function ahora() {
 }
 
 export async function crearClase(materia: string, app: string): Promise<number> {
+  await crearMateria(materia); // una materia nueva escrita al iniciar queda en la lista, si hay lugar
   const r = await (await base()).execute("INSERT INTO clases (materia, app, inicio) VALUES ($1, $2, $3)", [
     materia,
     app,
@@ -161,17 +163,146 @@ export async function guardarAjuste(clave: string, valor: string) {
   );
 }
 
-// ---------- materias ----------
+// ---------- materias (decisión 0006: tienen tabla propia, con su color y su horario) ----------
 
-export type Materia = { nombre: string; color: string };
+export type Materia = { id: number; nombre: string; color: string };
 
-// los tres colores aprobados en la guía de estilo; con más de tres materias, por ahora se repiten
-const COLORES = ["#3DD9C5", "#FFA24C", "#F57FBF"];
+// los tres colores aprobados en la guía de estilo; la cuarta materia repite el primero
+export const COLORES = ["#3DD9C5", "#FFA24C", "#F57FBF"];
+export const MAX_MATERIAS = 4;
 
-/** Las materias salen de las clases guardadas, en el orden en que aparecieron: así cada una mantiene su color. */
-export function materiasDe(clases: Clase[]): Materia[] {
-  const nombres = [...new Set([...clases].sort((a, b) => a.id - b.id).map((c) => c.materia).filter(Boolean))];
-  return nombres.map((nombre, i) => ({ nombre, color: COLORES[i % COLORES.length] }));
+export async function listarMaterias(): Promise<Materia[]> {
+  return (await base()).select<Materia[]>("SELECT id, nombre, color FROM materias ORDER BY id");
+}
+
+/** La agrega si no existe y todavía hay lugar. Devuelve false si no la pudo agregar por el máximo. */
+export async function crearMateria(nombre: string): Promise<boolean> {
+  const db = await base();
+  const materias = await listarMaterias();
+  if (!nombre || materias.some((m) => m.nombre === nombre)) return true;
+  if (materias.length >= MAX_MATERIAS) return false;
+  await db.execute("INSERT INTO materias (nombre, color) VALUES ($1, $2)", [nombre, COLORES[materias.length % COLORES.length]]);
+  return true;
+}
+
+/** Cambiar el nombre también lo cambia en sus clases, que guardan el nombre. */
+export async function editarMateria(m: Materia, nombreAnterior: string) {
+  const db = await base();
+  await db.execute("UPDATE materias SET nombre = $1, color = $2 WHERE id = $3", [m.nombre, m.color, m.id]);
+  if (m.nombre !== nombreAnterior) await db.execute("UPDATE clases SET materia = $1 WHERE materia = $2", [m.nombre, nombreAnterior]);
+}
+
+/** Sus clases grabadas se quedan; pierde el horario, y sus eventos quedan sin materia. */
+export async function borrarMateria(id: number) {
+  const db = await base();
+  await db.execute("DELETE FROM horarios WHERE materia_id = $1", [id]);
+  await db.execute("UPDATE eventos SET materia_id = NULL WHERE materia_id = $1", [id]);
+  await db.execute("DELETE FROM materias WHERE id = $1", [id]);
+}
+
+// ---------- horarios y eventos del calendario (decisión 0006) ----------
+
+/** dia: 1 lunes ... 7 domingo. Horas 'HH:MM'; desde y hasta 'AAAA-MM-DD' (el semestre). */
+export type Horario = { id: number; materia_id: number; dia: number; inicio: string; fin: string; desde: string; hasta: string };
+export type TipoEvento = "clase" | "entrega" | "parcial" | "otro";
+export type Evento = {
+  id: number; materia_id: number | null; tipo: TipoEvento; titulo: string; fecha: string; hora: string | null; detectada_id: number | null;
+};
+export type FechaDetectada = {
+  id: number; clase_id: number; tipo: TipoEvento; titulo: string; fecha: string; hora: string | null; inicio_s: number; cita: string;
+  materia: string; dia_clase: string;
+};
+
+export async function listarHorarios(): Promise<Horario[]> {
+  return (await base()).select<Horario[]>("SELECT id, materia_id, dia, inicio, fin, desde, hasta FROM horarios ORDER BY dia, inicio");
+}
+
+export async function crearHorario(h: Omit<Horario, "id">) {
+  await (await base()).execute(
+    "INSERT INTO horarios (materia_id, dia, inicio, fin, desde, hasta) VALUES ($1, $2, $3, $4, $5, $6)",
+    [h.materia_id, h.dia, h.inicio, h.fin, h.desde, h.hasta],
+  );
+}
+
+export async function borrarHorario(id: number) {
+  await (await base()).execute("DELETE FROM horarios WHERE id = $1", [id]);
+}
+
+/** El semestre es uno solo: cambiarlo mueve el de todos los horarios. */
+export async function cambiarSemestre(desde: string, hasta: string) {
+  await guardarAjuste("semestre", `${desde}/${hasta}`);
+  await (await base()).execute("UPDATE horarios SET desde = $1, hasta = $2", [desde, hasta]);
+}
+
+export async function listarEventos(): Promise<Evento[]> {
+  return (await base()).select<Evento[]>(
+    "SELECT id, materia_id, tipo, titulo, fecha, hora, detectada_id FROM eventos ORDER BY fecha, coalesce(hora, '')",
+  );
+}
+
+export async function guardarEvento(e: Omit<Evento, "id"> & { id?: number }) {
+  const db = await base();
+  const valores = [e.materia_id, e.tipo, e.titulo, e.fecha, e.hora];
+  if (e.id)
+    await db.execute("UPDATE eventos SET materia_id = $1, tipo = $2, titulo = $3, fecha = $4, hora = $5 WHERE id = $6", [...valores, e.id]);
+  else
+    await db.execute(
+      "INSERT INTO eventos (materia_id, tipo, titulo, fecha, hora, detectada_id, creado) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      [...valores, e.detectada_id, ahora()],
+    );
+}
+
+export async function borrarEvento(id: number) {
+  const db = await base();
+  await db.execute("DELETE FROM avisos WHERE clave LIKE $1", [`evento:${id}:%`]);
+  await db.execute("DELETE FROM eventos WHERE id = $1", [id]);
+}
+
+/** Fechas dichas en clase que todavía no agregaste ni descartaste, de hoy en adelante. */
+export async function fechasPendientes(hoy: string): Promise<FechaDetectada[]> {
+  return (await base()).select<FechaDetectada[]>(
+    `SELECT f.id, f.clase_id, f.tipo, f.titulo, f.fecha, f.hora, f.inicio_s, f.cita, c.materia, c.inicio AS dia_clase
+       FROM fechas_detectadas f JOIN clases c ON c.id = f.clase_id
+      WHERE f.fecha >= $1
+        AND f.id NOT IN (SELECT detectada_id FROM eventos WHERE detectada_id IS NOT NULL)
+        AND f.id NOT IN (SELECT detectada_id FROM fechas_descartadas)
+      ORDER BY f.fecha`,
+    [hoy],
+  );
+}
+
+export async function descartarFecha(id: number) {
+  await (await base()).execute("INSERT OR IGNORE INTO fechas_descartadas (detectada_id) VALUES ($1)", [id]);
+}
+
+/** Recordatorios: cada uno se muestra una sola vez. Devuelve true si es la primera vez que se pide. */
+export async function avisarUnaVez(clave: string): Promise<boolean> {
+  const r = await (await base()).execute("INSERT OR IGNORE INTO avisos (clave, enviado) VALUES ($1, $2)", [clave, ahora()]);
+  return r.rowsAffected > 0;
+}
+
+/** Para "Para repasar antes de entrar": lo marcado en la última clase de una materia, con el tema donde cae. */
+export async function marcasParaRepasar(materia: string): Promise<{ clase_id: number; tipo: TipoMarca; segundo: number; tema: string | null }[]> {
+  return (await base()).select(
+    `SELECT m.clase_id, m.tipo, max(0.0, m.segundo - $2) AS segundo,
+            (SELECT titulo FROM temas t WHERE t.clase_id = m.clase_id AND t.inicio_s <= m.segundo
+              AND (t.fin_s IS NULL OR m.segundo < t.fin_s) ORDER BY t.inicio_s DESC LIMIT 1) AS tema
+       FROM marcas m
+      WHERE m.clase_id = (SELECT max(id) FROM clases WHERE materia = $1 AND fin IS NOT NULL)
+      ORDER BY m.tipo = 'repasar', m.segundo`,
+    [materia, PREVIOS_S],
+  );
+}
+
+/** Temas e importantes de cada clase, para "Última clase" del panel. */
+export async function cuentasDeClase(claseId: number): Promise<{ temas: number; importantes: number; primero: string | null }> {
+  const [r] = await (await base()).select<{ temas: number; importantes: number; primero: string | null }[]>(
+    `SELECT (SELECT count(*) FROM temas WHERE clase_id = $1 AND es_contenido) AS temas,
+            (SELECT count(*) FROM marcas WHERE clase_id = $1 AND tipo = 'importante') AS importantes,
+            (SELECT titulo FROM temas WHERE clase_id = $1 AND es_contenido ORDER BY inicio_s LIMIT 1) AS primero`,
+    [claseId],
+  );
+  return r;
 }
 
 /** Número de clase dentro de su materia: la primera es la 1. */

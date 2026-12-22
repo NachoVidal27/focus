@@ -20,6 +20,7 @@ export type EventoMotor =
   | { evento: "fin_por_silencio"; clase_id: number; termina_en_s: number | null }
   | { evento: "progreso"; clase_id: number; porcentaje: number }
   | { evento: "resumen"; clase_id: number; estado: string }
+  | { evento: "fechas"; clase_id: number; cantidad: number }
   | { evento: "clave"; estado: "guardada" | "falta" | "rechazada"; mensaje?: string }
   | { evento: "error"; clase_id?: number; mensaje: string }
   | { evento: "motor_cerrado" };
