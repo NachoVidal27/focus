@@ -1,7 +1,7 @@
 """Acceso del motor a la base SQLite (decisión 0003).
 
-El motor solo ESCRIBE sus tablas: transcripciones, segmentos, pausas, resumenes, temas, lotes y
-gastos. Las tablas clases, marcas y ajustes las escribe la app.
+El motor solo ESCRIBE sus tablas: transcripciones, segmentos, pausas, resumenes, temas, lotes, gastos,
+preguntas y cuestionarios. Las demás (clases, marcas, ajustes, respuestas, votos...) las escribe la app.
 La estructura (db/migraciones) la aplica la app al arrancar; el motor solo se conecta.
 """
 import json
@@ -12,7 +12,8 @@ from datetime import date, datetime
 from pathlib import Path
 
 MIGRACIONES = Path(__file__).parent.parent / "db" / "migraciones"
-TABLAS = {"clases", "transcripciones", "segmentos", "marcas", "pausas", "ajustes", "resumenes", "temas", "lotes", "gastos"}
+TABLAS = {"clases", "transcripciones", "segmentos", "marcas", "pausas", "ajustes", "resumenes", "temas", "lotes", "gastos",
+          "preguntas", "cuestionarios", "respuestas", "votos"}
 TOPE_USD = 5.0  # tope mensual si el usuario no eligió otro (la app usa el mismo valor en base.ts)
 
 
@@ -165,6 +166,60 @@ class Base:
 
     def fallar_tema(self, tema_id, error):
         self._guardar("UPDATE temas SET error = ? WHERE id = ?", error, tema_id)
+
+    # ---------- preguntas (decisión 0008) ----------
+
+    def frases_en_vivo(self, clase_id, desde_s):
+        return [(f["inicio_s"], f["texto"]) for f in self._filas(
+            "SELECT inicio_s, texto FROM segmentos WHERE clase_id = ? AND pasada = 'vivo' AND inicio_s > ? ORDER BY inicio_s, id",
+            clase_id, desde_s)]
+
+    def preguntas(self, clase_id):
+        """Todas, también las descartadas: sirven para no volver a preguntar lo mismo."""
+        return self._filas("SELECT * FROM preguntas WHERE clase_id = ? ORDER BY inicio_s, id", clase_id)
+
+    _PREGUNTA = """INSERT INTO preguntas (clase_id, tema_id, origen, inicio_s, enunciado, opciones, correcta,
+                                         explicacion, estado, creada) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+
+    @staticmethod
+    def _datos_pregunta(clase_id, tema_id, origen, estado, p):
+        return (clase_id, tema_id, origen, p["inicio_s"], p["enunciado"], json.dumps(p["opciones"], ensure_ascii=False),
+                p["correcta"], p["explicacion"], estado, ahora())
+
+    def guardar_preguntas(self, clase_id, tema_id, origen, estado, preguntas):
+        with self._todo_o_nada():
+            self.con.executemany(self._PREGUNTA, [
+                self._datos_pregunta(clase_id, tema_id, origen, estado, p) for p in preguntas])
+
+    def aplicar_revision(self, clase_id, bien, descartadas, corregidas):
+        """Una pregunta corregida entra como nueva y la vieja se descarta: lo que se respondió sobre la
+        versión equivocada no puede contar para la corregida. corregidas: {id de la vieja: pregunta}"""
+        with self._todo_o_nada():
+            self.con.executemany("UPDATE preguntas SET estado = 'vigente' WHERE id = ?", [(i,) for i in bien])
+            self.con.executemany("UPDATE preguntas SET estado = 'descartada' WHERE id = ?",
+                                 [(i,) for i in [*descartadas, *corregidas]])
+            self.con.executemany(self._PREGUNTA, [
+                self._datos_pregunta(clase_id, None, "vivo", "vigente", p) for p in corregidas.values()])
+            self.con.execute(
+                """UPDATE preguntas SET tema_id = (
+                       SELECT t.id FROM temas t WHERE t.clase_id = preguntas.clase_id AND t.es_contenido
+                          AND t.inicio_s <= preguntas.inicio_s AND (t.fin_s IS NULL OR preguntas.inicio_s < t.fin_s))
+                    WHERE clase_id = ? AND tema_id IS NULL""", (clase_id,))
+
+    def votadas(self, materia, valor, cuantas=5):
+        """Los enunciados que el usuario votó en esa materia, los más nuevos primero."""
+        return [f["enunciado"] for f in self._filas(
+            """SELECT p.enunciado FROM votos v JOIN preguntas p ON p.id = v.pregunta_id JOIN clases c ON c.id = p.clase_id
+                WHERE c.materia = ? AND v.valor = ? ORDER BY v.fecha DESC LIMIT ?""", materia, valor, cuantas)]
+
+    def estado_cuestionario(self, clase_id, estado, error=None):
+        self._guardar(
+            """INSERT INTO cuestionarios (clase_id, estado, error, actualizado) VALUES (?, ?, ?, ?)
+               ON CONFLICT (clase_id) DO UPDATE SET estado = excluded.estado, error = excluded.error,
+                 actualizado = excluded.actualizado""", clase_id, estado, error, ahora())
+
+    def cuestionarios_interrumpidos(self):
+        return [f["clase_id"] for f in self._filas("SELECT clase_id FROM cuestionarios WHERE estado = 'procesando'")]
 
     # ---------- lotes y gasto ----------
 

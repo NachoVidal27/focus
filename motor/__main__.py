@@ -7,13 +7,17 @@ La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes 
      (en lugar de "app" puede ir "pid"; opcional "glosario": "términos de la materia")
      (evento "app" {clase_id, abierta, segundo}: la app se cerró o volvió en plena clase)
   {"cmd": "sesion"}                                    -> evento "sesion": la clase en curso, si hay
-     {clase_id, estado, app, segundo, pausa_s, cerrada_s, callada}, o {clase_id: null}
+     {clase_id, estado, app, segundo, pausa_s, cerrada_s, callada, preguntas}, o {clase_id: null}
      (evento "fin_por_silencio" {clase_id, termina_en_s}: la clase termina sola en esos segundos si nada
       suena; termina_en_s null = ya no)
   {"cmd": "seguir"}                                    -> la clase sigue: el silencio vuelve a contar desde cero
   {"cmd": "terminar"}                                  -> corta la captura y arranca la pasada post-clase
   {"cmd": "pausar"} / {"cmd": "reanudar"}              -> evento "pausa" {clase_id, activa, segundo}
   {"cmd": "resumir", "clase_id": 3, "express": false}  -> eventos "resumen" {clase_id, estado}
+  {"cmd": "preguntas", "clase_id": 3, "mas": false}    -> evento "cuestionario" {clase_id, estado}
+     (crea las preguntas de los temas que no tienen; con "mas", otra tanda para todos)
+  {"cmd": "preguntas_vivo", "activas": true, "cada_min": 15}  -> evento "preguntas_vivo" {clase_id, activas, mensaje}
+     (y durante la clase, evento "preguntas" {clase_id, cantidad} cada vez que hay nuevas)
   {"cmd": "clave"}                                     -> evento "clave" {estado: guardada | falta}
      (con "valor": la comprueba, la guarda en Windows y responde guardada | rechazada)
   {"cmd": "salir"}
@@ -29,6 +33,7 @@ from pathlib import Path
 from . import protocolo
 from .audio import apps_con_audio, buscar_app
 from .base import Base, crear_base
+from .preguntas import Preguntador
 from .protocolo import emitir
 from .resumen import Resumidor
 from .sesion import Sesion
@@ -64,7 +69,9 @@ def main():
     carpeta_audio.mkdir(parents=True, exist_ok=True)
     borrar_audios_viejos(carpeta_audio)
     base = Base(a.base)
-    resumidor = Resumidor(base)
+    preguntador = Preguntador(base)
+    preguntador.start()
+    resumidor = Resumidor(base, al_tener_temas=preguntador.pedir)
     resumidor.start()
 
     def nueva_sesion(clase_id, **extra):
@@ -112,7 +119,8 @@ def main():
                         sesion.start()
             elif cmd == "sesion":
                 viva = sesion is not None and sesion.is_alive()
-                emitir("sesion", **(sesion.informe() if viva else {"clase_id": None}))
+                emitir("sesion", **({**sesion.informe(), "preguntas": preguntador.activas_en(sesion.clase_id)}
+                                    if viva else {"clase_id": None}))
             elif cmd == "seguir":
                 if sesion is None:
                     raise RuntimeError("No hay ninguna clase grabándose.")
@@ -131,6 +139,18 @@ def main():
                     resumidor.pedir(orden["clase_id"], express=bool(orden.get("express")))
                 else:
                     emitir("error", mensaje=f"No existe la clase {orden.get('clase_id')}.")
+            elif cmd == "preguntas":
+                if base.existe_clase(orden.get("clase_id")):
+                    preguntador.pedir(orden["clase_id"], mas=bool(orden.get("mas")))
+                else:
+                    emitir("error", mensaje=f"No existe la clase {orden.get('clase_id')}.")
+            elif cmd == "preguntas_vivo":
+                if not orden.get("activas"):
+                    preguntador.desactivar()
+                elif sesion is None or not sesion.grabando:
+                    raise RuntimeError("No hay ninguna clase grabándose.")
+                else:
+                    preguntador.activar(sesion, orden.get("cada_min") or 15)
             elif cmd == "clave":
                 if valor := (orden.get("valor") or "").strip():
                     resumidor.cargar_clave(valor)

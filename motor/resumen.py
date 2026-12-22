@@ -25,20 +25,34 @@ class TopeAlcanzado(Exception):
     pass
 
 
+def frenar_si_pasa(base, estimado):
+    """El tope mensual cuenta lo gastado, lo reservado por lotes en camino y lo que se está por pedir."""
+    gastado, tope = base.gasto_del_mes(), base.tope_usd()
+    if gastado + estimado > tope:
+        raise TopeAlcanzado(f"Este paso costaría hasta US$ {estimado:.2f} y ya usaste o reservaste "
+                            f"US$ {gastado:.2f} de los US$ {tope:.2f} del mes. Para seguir, ampliá el tope.")
+
+
+def cobro(mensaje, modelo, lote=False):
+    entrada, salida = mensaje.usage.input_tokens, mensaje.usage.output_tokens
+    return modelo, entrada, salida, claude.costo(modelo, entrada, salida, lote)
+
+
 class Resumidor(threading.Thread):
-    def __init__(self, base, crear_cliente=claude.crear_cliente):
+    def __init__(self, base, crear_cliente=claude.crear_cliente, al_tener_temas=None):
         super().__init__(daemon=True, name="resumidor")
         self.base, self.crear_cliente = base, crear_cliente
         self.cola = queue.Queue()
+        self.al_tener_temas = al_tener_temas  # a quién avisarle: con los temas ya se pueden crear las preguntas
 
     # ---------- lo que se le pide desde otros hilos ----------
 
     def pedir(self, clase_id, express=False):
-        self.cola.put(lambda: self.resumir(clase_id, express))
+        self.cola.put(lambda: self._resumir_y_avisar(clase_id, express))
 
     def clase_lista(self, clase_id):
         """Al terminar la transcripción final: el resumen sale solo, si ya hay una clave cargada."""
-        self.cola.put(lambda: self.crear_cliente() and self.resumir(clase_id, express=False))
+        self.cola.put(lambda: self.crear_cliente() and self._resumir_y_avisar(clase_id, express=False))
 
     def cargar_clave(self, clave):
         self.cola.put(lambda: self._cargar_clave(clave))
@@ -77,12 +91,17 @@ class Resumidor(threading.Thread):
         self.base.estado_resumen(clase_id, modo, estado, error)
         emitir("resumen", clase_id=clase_id, estado=estado)
 
+    def _resumir_y_avisar(self, clase_id, express):
+        self.resumir(clase_id, express)
+        if self.al_tener_temas and self.base.temas(clase_id):
+            self.al_tener_temas(clase_id)
+
     def resumir(self, clase_id, express):
         modo = "express" if express else "lote"
         try:
             cliente = self.crear_cliente()
             if cliente is None:
-                raise claude.RespuestaInvalida("Falta la clave de Claude. Cargala en Configuración.")
+                raise claude.SinClave()
             self.revisar_lotes()  # puede que el lote anterior ya haya terminado
             if abiertos := self.base.lotes_abiertos(clase_id):
                 if not express:
@@ -120,19 +139,12 @@ class Resumidor(threading.Thread):
             log.info("===== RESUMEN COMPLETO: %s · temas: %d · costo: US$ %.2f =====",
                      self.base.materia(clase_id) or "Sin materia", sum(t["es_contenido"] for t in temas), usd)
 
-    def _frenar_si_pasa(self, estimado):
-        """El tope mensual cuenta lo gastado, lo reservado por lotes en camino y lo que se está por pedir."""
-        gastado, tope = self.base.gasto_del_mes(), self.base.tope_usd()
-        if gastado + estimado > tope:
-            raise TopeAlcanzado(f"Este paso costaría hasta US$ {estimado:.2f} y ya usaste o reservaste "
-                                f"US$ {gastado:.2f} de los US$ {tope:.2f} del mes. Para seguir, ampliá el tope.")
-
     def _detectar_temas(self, cliente, clase_id, materia, segmentos):
         dia = self.base.dia_de_clase(clase_id)
         pedido = claude.pedido_temas(materia, segmentos, dia)
-        self._frenar_si_pasa(claude.estimar(pedido))
+        frenar_si_pasa(self.base, claude.estimar(pedido))
         mensaje = cliente.messages.create(**pedido)
-        self.base.anotar_gasto(clase_id, "temas", *self._cobro(mensaje, claude.HAIKU))
+        self.base.anotar_gasto(clase_id, "temas", *cobro(mensaje, claude.HAIKU))
         fechas = claude.leer_fechas(mensaje, segmentos, dia)
         self.base.guardar_temas(clase_id, claude.leer_temas(mensaje, segmentos), fechas)
         if fechas:
@@ -153,11 +165,6 @@ class Resumidor(threading.Thread):
                 pedidos[t["id"]] = (claude.pedido_resumen(materia, t["titulo"], titulos, tramo), tramo)
         return pedidos
 
-    @staticmethod
-    def _cobro(mensaje, modelo, lote=False):
-        entrada, salida = mensaje.usage.input_tokens, mensaje.usage.output_tokens
-        return modelo, entrada, salida, claude.costo(modelo, entrada, salida, lote)
-
     def _guardar_tema(self, tema_id, mensaje, tramo):
         try:
             self.base.guardar_resumen(tema_id, claude.leer_resumen(mensaje, tramo))
@@ -167,7 +174,7 @@ class Resumidor(threading.Thread):
     # ---------- express: directo, precio completo ----------
 
     def _express(self, cliente, clase_id, pedidos):
-        self._frenar_si_pasa(sum(claude.estimar(p) for p, _ in pedidos.values()))
+        frenar_si_pasa(self.base, sum(claude.estimar(p) for p, _ in pedidos.values()))
 
         def uno(tema_id):
             pedido, tramo = pedidos[tema_id]
@@ -176,7 +183,7 @@ class Resumidor(threading.Thread):
             except anthropic.APIError as e:
                 self.base.fallar_tema(tema_id, claude.explicar(e))
                 return
-            self.base.anotar_gasto(clase_id, "resumen", *self._cobro(mensaje, claude.SONNET))
+            self.base.anotar_gasto(clase_id, "resumen", *cobro(mensaje, claude.SONNET))
             self._guardar_tema(tema_id, mensaje, tramo)
             emitir("resumen", clase_id=clase_id, estado="procesando")  # la app va mostrando cada tema
 
@@ -187,7 +194,7 @@ class Resumidor(threading.Thread):
 
     def _enviar_lote(self, cliente, clase_id, pedidos):
         estimado = sum(claude.estimar(p, lote=True) for p, _ in pedidos.values())
-        self._frenar_si_pasa(estimado)
+        frenar_si_pasa(self.base, estimado)
         lote = cliente.messages.batches.create(
             requests=[{"custom_id": f"tema-{i}", "params": p} for i, (p, _) in pedidos.items()])
         self.base.abrir_lote(lote.id, clase_id, estimado)
@@ -235,6 +242,6 @@ class Resumidor(threading.Thread):
                     log.warning("Tema %s: %s", tema["id"], r.result)
                     self.base.fallar_tema(tema["id"], "Claude no llegó a procesarlo.")
         self.base.cerrar_lote(lote["id"], clase_id, [
-            self._cobro(r.result.message, claude.SONNET, lote=True) for r in resultados if r.result.type == "succeeded"])
+            cobro(r.result.message, claude.SONNET, lote=True) for r in resultados if r.result.type == "succeeded"])
         if lote["estado"] == "abierto" and clase_id is not None:
             self._cerrar(clase_id, "lote")
