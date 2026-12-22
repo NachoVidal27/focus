@@ -5,6 +5,8 @@ import { listen } from "@tauri-apps/api/event";
 
 export type AppConAudio = { pid: number; nombre: string; sonando: boolean };
 
+export type RespuestaTelegram = { pregunta_id: number; elegida: number; acierto: boolean; fecha: string };
+
 export type EventoMotor =
   | { evento: "listo"; version: number; pendientes: number[] }
   | { evento: "apps"; apps: AppConAudio[] }
@@ -24,6 +26,8 @@ export type EventoMotor =
   | { evento: "cuestionario"; clase_id: number; estado: string }
   | { evento: "preguntas"; clase_id: number; cantidad: number }
   | { evento: "preguntas_vivo"; clase_id: number; activas: boolean; mensaje?: string | null }
+  | { evento: "telegram"; estado: "sin_conectar" | "esperando" | "conectado" | "no_disponible"; mensaje?: string; bot?: string; codigo?: string }
+  | { evento: "respuestas_telegram"; respuestas: RespuestaTelegram[] }
   | { evento: "clave"; estado: "guardada" | "falta" | "rechazada"; mensaje?: string }
   | { evento: "error"; clase_id?: number; mensaje: string }
   | { evento: "motor_cerrado" };
@@ -39,6 +43,7 @@ export type OrdenMotor =
   | { cmd: "resumir"; clase_id: number; express: boolean }
   | { cmd: "preguntas"; clase_id: number; mas: boolean }
   | { cmd: "preguntas_vivo"; activas: boolean; cada_min?: number }
+  | { cmd: "telegram"; accion: "estado" | "conectar" | "desconectar" | "sincronizar" }
   | { cmd: "clave"; valor?: string };
 
 export const enviar = (orden: OrdenMotor) => invoke<void>("motor_enviar", { orden });

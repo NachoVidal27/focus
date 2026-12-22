@@ -9,3 +9,6 @@ models/
 *.m4a
 *.mp3
 *.wav
+
+# Cloudflare: lo que genera wrangler al probar
+.wrangler/

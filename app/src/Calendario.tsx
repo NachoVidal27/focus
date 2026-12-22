@@ -146,12 +146,13 @@ type Props = {
   agenda: Agenda;
   nombreDeClase: (claseId: number) => string; // "Base de Datos, hoy"
   diasAviso: number[];
+  conTelegram: boolean;
   editar: (b: Borrador) => void;
   descartar: (f: FechaDetectada) => void;
   abrirHorarios: () => void;
 };
 
-export function Calendario({ agenda, nombreDeClase, diasAviso, editar, descartar, abrirHorarios }: Props) {
+export function Calendario({ agenda, nombreDeClase, diasAviso, conTelegram, editar, descartar, abrirHorarios }: Props) {
   const [modo, setModo] = useState<"mes" | "semana">("mes");
   const [foco, setFoco] = useState(new Date()); // un día del mes o de la semana que se ve
   const hoy = new Date();
@@ -213,7 +214,7 @@ export function Calendario({ agenda, nombreDeClase, diasAviso, editar, descartar
             ))}
             <p className="ayuda pie-tarjeta">
               Te aviso {diasAviso.join(" y ")} {diasAviso.length === 1 && diasAviso[0] === 1 ? "día" : "días"} antes, y 10 minutos antes de
-              cada clase, con una notificación de Windows. Los avisos por Telegram llegan más adelante.
+              cada clase, con una notificación de Windows.{conTelegram && " Los de entregas y parciales llegan también por Telegram."}
             </p>
           </section>
         </aside>

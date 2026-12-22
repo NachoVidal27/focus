@@ -1,0 +1,6 @@
+{
+  // solo para las pruebas: una base D1 en memoria
+  "name": "focus-pruebas",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [{ "binding": "DB", "database_name": "pruebas", "database_id": "pruebas" }]
+}

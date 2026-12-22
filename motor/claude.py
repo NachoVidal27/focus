@@ -127,10 +127,10 @@ ESQUEMA_PREGUNTAS = _objeto(preguntas={"type": "array", "items": _objeto(**_PREG
 ESQUEMA_REVISION = _objeto(revisiones={"type": "array", "items": _objeto(
     numero=_ENTERO, veredicto={"type": "string", "enum": ["bien", "corregir", "descartar"]}, **_PREGUNTA)})
 
-_REGLAS_PREGUNTA = """- enunciado: una pregunta que haga pensar: aplicar la idea a un caso, comparar, encontrar la causa o el error. No preguntes por una frase textual, un número suelto ni algo anecdótico de la clase. Tiene que entenderse sola, sin decir "según el docente" ni "en la clase".
+_REGLAS_PREGUNTA = """- enunciado: una pregunta que haga pensar: aplicar la idea a un caso, comparar, encontrar la causa o el error. No preguntes por una frase textual, un número suelto ni algo anecdótico de la clase. Tiene que entenderse sola, sin decir "según el docente" ni "en la clase". Hasta 280 caracteres.
 - correcta: la respuesta correcta, una sola y sin discusión según lo que se explicó.
-- distractores: exactamente 3 respuestas incorrectas pero creíbles, como los errores que comete alguien que entendió a medias. Del mismo largo y estilo que la correcta. Nunca absurdas, ni "todas las anteriores" o "ninguna".
-- explicacion: una a tres frases que digan por qué es esa y dónde está la confusión más común. Las opciones se mezclan, así que no las nombres por letra ni por posición.
+- distractores: exactamente 3 respuestas incorrectas pero creíbles, como los errores que comete alguien que entendió a medias. Del mismo largo y estilo que la correcta. Nunca absurdas, ni "todas las anteriores" o "ninguna". La correcta y los distractores, de hasta 90 caracteres cada uno: también salen en Telegram, que no acepta opciones más largas.
+- explicacion: una a tres frases que digan por qué es esa y dónde está la confusión más común. La primera frase, de menos de 200 caracteres, tiene que alcanzar sola para entender por qué es la correcta. Las opciones se mezclan, así que no las nombres por letra ni por posición.
 - linea: número de la línea donde se explica la respuesta.
 
 Usá solo lo que se explicó en la clase. La transcripción es automática y puede tener palabras mal reconocidas: si un tramo no se entiende, no preguntes sobre eso. Escribí en español rioplatense, claro y directo."""

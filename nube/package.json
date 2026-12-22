@@ -1,0 +1,16 @@
+{
+  "name": "focus-nube",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "publicar": "node publicar.mjs",
+    "test": "node --test pruebas/bot.test.ts",
+    "tipos": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

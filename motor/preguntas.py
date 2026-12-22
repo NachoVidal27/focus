@@ -27,8 +27,10 @@ MINIMO_LETRAS = 600   # menos que esto (~1 minuto de voz) no da para preguntar: 
 
 
 class Preguntador(threading.Thread):
-    def __init__(self, base, crear_cliente=claude.crear_cliente):
+    def __init__(self, base, crear_cliente=claude.crear_cliente, al_cambiar=lambda: None):
+        """al_cambiar: se llama cuando hay preguntas nuevas o corregidas (para mandarlas a Telegram)."""
         super().__init__(daemon=True, name="preguntador")
+        self.al_cambiar = al_cambiar
         self.base, self.crear_cliente = base, crear_cliente
         self.cola = queue.Queue()
         self.sesion = None       # la clase con preguntas activadas, o None
@@ -129,6 +131,8 @@ class Preguntador(threading.Thread):
     def _estado(self, clase_id, estado, error=None):
         self.base.estado_cuestionario(clase_id, estado, error)
         emitir("cuestionario", clase_id=clase_id, estado=estado)
+        if estado != "procesando":
+            self.al_cambiar()
 
     def preparar(self, clase_id, mas=False):
         """Cada tema se guarda al terminar: si algo falla, al reintentar se pide solo lo que falta."""

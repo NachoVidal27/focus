@@ -2,6 +2,7 @@
 // La app solo ESCRIBE clases, marcas, ajustes, materias, horarios, eventos, fechas_descartadas, avisos, respuestas y votos;
 // todas las demás las escribe el motor.
 import Database from "@tauri-apps/plugin-sql";
+import type { RespuestaTelegram } from "./motor";
 
 let conexion: Promise<Database> | null = null;
 const base = () => (conexion ??= Database.load("sqlite:focus.db"));
@@ -152,7 +153,7 @@ export const guardarTope = (usd: number) => guardarAjuste("tope_usd", String(usd
 
 // ---------- ajustes ----------
 
-/** tope_usd, tema, acento, app_audio, preguntas_cada y botonera (su posición). La clave de Claude no está acá: la guarda Windows. */
+/** tope_usd, tema, acento, app_audio, preguntas_cada, telegram_hora y botonera (su posición). La clave de Claude no está acá: la guarda Windows. */
 export async function leerAjustes(): Promise<Record<string, string>> {
   const filas = await (await base()).select<{ clave: string; valor: string }[]>("SELECT clave, valor FROM ajustes");
   return Object.fromEntries(filas.map((f) => [f.clave, f.valor]));
@@ -389,6 +390,17 @@ export async function guardarRespuestas(respuestas: { pregunta: Pregunta; elegid
   const filas = respuestas.map((_, i) => `(${[1, 2, 3, 4, 5].map((n) => `$${i * 5 + n}`).join(", ")})`);
   // todas en una sola orden: o quedan todas o ninguna
   await (await base()).execute(`INSERT INTO respuestas (pregunta_id, elegida, acierto, origen, fecha) VALUES ${filas.join(", ")}`, valores);
+}
+
+/** Las que bajaron de Telegram. Pueden llegar repetidas hasta que la nube las borre: cada pregunta se guarda una vez. */
+export async function guardarRespuestasTelegram(respuestas: RespuestaTelegram[]) {
+  const db = await base();
+  for (const r of respuestas)
+    await db.execute(
+      `INSERT INTO respuestas (pregunta_id, elegida, acierto, origen, fecha)
+       SELECT $1, $2, $3, 'telegram', $4 WHERE NOT EXISTS (SELECT 1 FROM respuestas WHERE pregunta_id = $1 AND origen = 'telegram')`,
+      [r.pregunta_id, r.elegida, r.acierto ? 1 : 0, r.fecha],
+    );
 }
 
 export async function votar(preguntaId: number, valor: 1 | -1 | null) {
