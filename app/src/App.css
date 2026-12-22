@@ -392,6 +392,9 @@ button.pastilla-color:hover, button.bloque:hover { background: color-mix(in srgb
 .campo.invalido { border-color: var(--mal); }
 .dialogo .campo.fecha, .dialogo .campo.hora { width: 100%; }
 .campo.corto { width: 90px; text-align: center; }
+.campo.codigo { display: flex; align-items: center; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; user-select: text; }
+.ajustes .tarjeta > .primario { align-self: flex-start; }
+.renglon .en-linea.confirmar { margin-top: 0; }
 .interruptor { width: 20px; height: 20px; accent-color: var(--acento); flex-shrink: 0; }
 
 /* avisos abajo a la derecha (guía de estilo) */

@@ -20,6 +20,10 @@ La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes 
      (y durante la clase, evento "preguntas" {clase_id, cantidad} cada vez que hay nuevas)
   {"cmd": "clave"}                                     -> evento "clave" {estado: guardada | falta}
      (con "valor": la comprueba, la guarda en Windows y responde guardada | rechazada)
+  {"cmd": "telegram", "accion": "estado"}              -> evento "telegram" {estado, mensaje, bot, codigo}
+     (accion: estado | conectar | desconectar | sincronizar; estado: sin_conectar | esperando | conectado | no_disponible)
+     (evento "respuestas_telegram" {respuestas: [{pregunta_id, elegida, acierto, fecha}]}: las guarda la app, que
+      después pide "sincronizar" para que la nube las borre)
   {"cmd": "salir"}
 
 Para probarlo a mano sin la app:  uv run python -m motor --base datos/prueba.db --crear-base
@@ -37,6 +41,7 @@ from .preguntas import Preguntador
 from .protocolo import emitir
 from .resumen import Resumidor
 from .sesion import Sesion
+from .telegram import Telegram
 
 VERSION = 1
 RAIZ = Path(__file__).parent.parent
@@ -69,7 +74,9 @@ def main():
     carpeta_audio.mkdir(parents=True, exist_ok=True)
     borrar_audios_viejos(carpeta_audio)
     base = Base(a.base)
-    preguntador = Preguntador(base)
+    telegram = Telegram(base)
+    telegram.start()
+    preguntador = Preguntador(base, al_cambiar=lambda: telegram.pedir("sincronizar"))
     preguntador.start()
     resumidor = Resumidor(base, al_tener_temas=preguntador.pedir)
     resumidor.start()
@@ -156,6 +163,8 @@ def main():
                     resumidor.cargar_clave(valor)
                 else:
                     resumidor.informar_clave()
+            elif cmd == "telegram":
+                telegram.pedir(orden.get("accion"))
             elif cmd == "salir":
                 break
             else:

@@ -10,6 +10,7 @@ import { ACENTOS, cambiarApariencia, type Apariencia } from "./apariencia";
 import { BarraVentana } from "./BarraVentana";
 import {
   avisarUnaVez, borrarClase, borrarEvento, crearClase, cuestionarioDe, descartarFecha, fechasPendientes, gastoDelMes, guardarAjuste, guardarEvento, guardarMarca,
+  guardarRespuestasTelegram,
   leerAjustes, listarClases, listarEventos, listarHorarios, listarMaterias, marcasDe, numeroDe, pausasDe, preguntasPara, resumenDe, segmentos,
   terminarClase, type Alcance, type Clase, type FechaDetectada, type Gasto, type Idioma, type Pregunta,
 } from "./base";
@@ -28,6 +29,7 @@ import { dolares, nombreApp } from "./formato";
 import { IconoBiblioteca, IconoCalendario, IconoCerrar, IconoConfiguracion, IconoPanel } from "./Iconos";
 import { IniciarClase, opcionesDeApp } from "./IniciarClase";
 import { enviar, escucharMotor, type AppConAudio, type EventoMotor } from "./motor";
+import { HORA_PREGUNTA, TarjetaTelegram, type EstadoTelegram } from "./Telegram";
 import { ClaseEnVivo, VistaTranscripcion, type Linea } from "./Transcripcion";
 
 type Fase = "inicio" | "cargando" | "grabando" | "procesando";
@@ -78,6 +80,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   const [clases, setClases] = useState<Clase[]>([]);
   const [abierta, setAbierta] = useState<Abierta | null>(null);
   const [clave, setClave] = useState<EstadoClave>({ estado: "falta" });
+  const [telegram, setTelegram] = useState<EstadoTelegram | null>(null);
   const [gasto, setGasto] = useState<Gasto | null>(null);
   const [apariencia, setApariencia] = useState(aparienciaInicial);
   const [error, setError] = useState<string | null>(null);
@@ -114,6 +117,9 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
       mostrarError(e);
     }
   }
+
+  /** Cambió algo que también está en la nube (una fecha, la hora de la pregunta...). Sin Telegram conectado no hace nada. */
+  const avisarTelegram = () => enviar({ cmd: "telegram", accion: "sincronizar" }).catch(mostrarError);
 
   const refrescarAjustes = () => leerAjustes().then(setAjustes).catch(mostrarError);
 
@@ -360,6 +366,13 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           avisar({ clave: `fechas:${e.clase_id}`, titulo: e.cantidad === 1 ? "Se dijo una fecha en clase" : `Se dijeron ${e.cantidad} fechas en clase`,
             cuerpo: "Revisalas en el calendario para agregarlas o descartarlas." });
           break;
+        case "telegram":
+          setTelegram({ estado: e.estado, mensaje: e.mensaje, bot: e.bot, codigo: e.codigo });
+          break;
+        case "respuestas_telegram":
+          // recién con las respuestas guardadas se le confirma a la nube, que entonces las borra
+          guardarRespuestasTelegram(e.respuestas).then(avisarTelegram).catch(mostrarError);
+          break;
         case "clave":
           setClave({ estado: e.estado, mensaje: e.mensaje });
           break;
@@ -395,6 +408,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
       }),
     ];
     enviar({ cmd: "clave" }).catch(mostrarError);
+    enviar({ cmd: "telegram", accion: "estado" }).catch(() => {});
     enviar({ cmd: "apps" }).catch(() => {}); // si falla, ya lo avisó la línea anterior
     leerAjustes().then((a) => {
       if (a.app_audio) setAppAudio(a.app_audio);
@@ -477,6 +491,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
       await guardarEvento(b);
       setBorrador(null);
       await refrescarAgenda();
+      avisarTelegram();
     } catch (e) {
       mostrarError(e);
     }
@@ -542,7 +557,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
               abrirHorarios={abrirHorarios} abrirCuestionario={abrirCuestionario} />
           )}
           {vista.tipo === "calendario" && (
-            <Calendario agenda={agenda} nombreDeClase={nombreDeClase} diasAviso={diasAviso} editar={setBorrador} descartar={descartar}
+            <Calendario agenda={agenda} nombreDeClase={nombreDeClase} diasAviso={diasAviso} conTelegram={telegram?.estado === "conectado"} editar={setBorrador} descartar={descartar}
               abrirHorarios={abrirHorarios} />
           )}
           {vista.tipo === "lista" && (
@@ -623,11 +638,15 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
             <div className="ajustes">
               <MateriasYHorarios materias={materias} horarios={agenda.horarios} semestre={ajustes.semestre}
                 cambio={() => { refrescarAgenda(); refrescarAjustes(); }} error={mostrarError} />
-              <Recordatorios dias={diasAviso.join(", ")}
-                alCambiarDias={(t) => guardarAjuste("aviso_dias", leerDias(t).join(",")).then(refrescarAjustes).catch(mostrarError)}
-                conWindows={conWindows}
-                alCambiarWindows={(si) => (si ? arrancarConWindows() : noArrancarConWindows())
-                  .then(() => guardarAjuste("con_windows", si ? "1" : "0")).then(() => setConWindows(si)).catch(mostrarError)} />
+              <div>
+                <TarjetaTelegram telegram={telegram} hora={ajustes.telegram_hora ?? HORA_PREGUNTA} error={mostrarError}
+                  alCambiarHora={(h) => guardarAjuste("telegram_hora", h).then(refrescarAjustes).then(avisarTelegram).catch(mostrarError)} />
+                <Recordatorios dias={diasAviso.join(", ")}
+                  alCambiarDias={(t) => guardarAjuste("aviso_dias", leerDias(t).join(",")).then(refrescarAjustes).then(avisarTelegram).catch(mostrarError)}
+                  conWindows={conWindows}
+                  alCambiarWindows={(si) => (si ? arrancarConWindows() : noArrancarConWindows())
+                    .then(() => guardarAjuste("con_windows", si ? "1" : "0")).then(() => setConWindows(si)).catch(mostrarError)} />
+              </div>
             </div>
           )}
         </main>
@@ -648,7 +667,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
 
       {borrador && (
         <FormEvento agenda={agenda} borrador={borrador} guardar={guardar} cerrar={() => setBorrador(null)}
-          borrar={(id) => borrarEvento(id).then(() => { setBorrador(null); return refrescarAgenda(); }).catch(mostrarError)} />
+          borrar={(id) => borrarEvento(id).then(() => { setBorrador(null); avisarTelegram(); return refrescarAgenda(); }).catch(mostrarError)} />
       )}
 
       {toasts.length > 0 && (

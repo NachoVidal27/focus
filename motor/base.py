@@ -13,7 +13,7 @@ from pathlib import Path
 
 MIGRACIONES = Path(__file__).parent.parent / "db" / "migraciones"
 TABLAS = {"clases", "transcripciones", "segmentos", "marcas", "pausas", "ajustes", "resumenes", "temas", "lotes", "gastos",
-          "preguntas", "cuestionarios", "respuestas", "votos"}
+          "preguntas", "cuestionarios", "respuestas", "votos", "materias", "eventos"}
 TOPE_USD = 5.0  # tope mensual si el usuario no eligió otro (la app usa el mismo valor en base.ts)
 
 
@@ -220,6 +220,48 @@ class Base:
 
     def cuestionarios_interrumpidos(self):
         return [f["clase_id"] for f in self._filas("SELECT clase_id FROM cuestionarios WHERE estado = 'procesando'")]
+
+    # ---------- Telegram (decisión 0009) ----------
+
+    def ajustes(self):
+        return {f["clave"]: f["valor"] for f in self._filas("SELECT clave, valor FROM ajustes")}
+
+    def eventos_desde(self, dia):
+        return self._filas(
+            """SELECT e.id, e.creado, e.titulo, e.fecha, e.hora, m.nombre AS materia
+                 FROM eventos e LEFT JOIN materias m ON m.id = e.materia_id
+                WHERE e.fecha >= ? ORDER BY e.fecha LIMIT 300""", dia)
+
+    def candidatas_telegram(self, desde):
+        """Preguntas de las clases dadas desde ese día, la mejor primero: las de un momento marcado para repasar
+        (a menos de 2 minutos; si no, en el mismo tema), después las falladas y al final las que nunca salieron.
+        Si de esa materia ya se respondió en Telegram una de ese día, no hay candidatas."""
+        return self._filas(
+            """SELECT p.*, c.materia, substr(c.inicio, 1, 10) AS dia,
+                      EXISTS (SELECT 1 FROM marcas m WHERE m.clase_id = p.clase_id AND m.tipo = 'repasar'
+                                 AND abs(m.segundo - p.inicio_s) <= 120) AS marcada,
+                      EXISTS (SELECT 1 FROM marcas m JOIN temas t ON t.id = p.tema_id
+                               WHERE m.clase_id = p.clase_id AND m.tipo = 'repasar'
+                                 AND m.segundo >= t.inicio_s AND (t.fin_s IS NULL OR m.segundo < t.fin_s)) AS en_tema_marcado
+                 FROM preguntas p JOIN clases c ON c.id = p.clase_id
+                 LEFT JOIN votos v ON v.pregunta_id = p.id
+                WHERE substr(c.inicio, 1, 10) >= ? AND p.estado = 'vigente' AND coalesce(v.valor, 0) != -1
+                  AND NOT EXISTS (SELECT 1 FROM respuestas r JOIN preguntas p2 ON p2.id = r.pregunta_id
+                                    JOIN clases c2 ON c2.id = p2.clase_id
+                                   WHERE r.origen = 'telegram' AND c2.materia = c.materia
+                                     AND substr(c2.inicio, 1, 10) = substr(c.inicio, 1, 10))
+                ORDER BY marcada DESC, en_tema_marcado DESC, p.id IN (SELECT pregunta_id FROM para_repasar) DESC,
+                         EXISTS (SELECT 1 FROM respuestas r WHERE r.pregunta_id = p.id), p.id""", desde)
+
+    def pregunta(self, pregunta_id):
+        filas = self._filas("SELECT * FROM preguntas WHERE id = ?", pregunta_id)
+        return filas[0] if filas else None
+
+    def respondidas_en_telegram(self):
+        """Las últimas 200, para confirmarle a la nube que ya están guardadas (ella borra todo a los 30 días)."""
+        return self._filas(
+            """SELECT DISTINCT p.id, p.creada FROM respuestas r JOIN preguntas p ON p.id = r.pregunta_id
+                WHERE r.origen = 'telegram' ORDER BY r.fecha DESC LIMIT 200""")
 
     # ---------- lotes y gasto ----------
 
