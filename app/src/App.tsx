@@ -11,7 +11,7 @@ import { BarraVentana } from "./BarraVentana";
 import {
   avisarUnaVez, borrarClase, borrarEvento, crearClase, descartarFecha, fechasPendientes, gastoDelMes, guardarAjuste, guardarEvento, guardarMarca,
   leerAjustes, listarClases, listarEventos, listarHorarios, listarMaterias, marcasDe, numeroDe, pausasDe, resumenDe, segmentos,
-  terminarClase, type Clase, type FechaDetectada, type Gasto,
+  terminarClase, type Clase, type FechaDetectada, type Gasto, type Idioma,
 } from "./base";
 import { Calendario, FormEvento, type Agenda, type Borrador } from "./Calendario";
 import { diasHasta, fechaDe, leerDias, recordatoriosDeAhora } from "./fechas";
@@ -349,7 +349,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     };
   }, []);
 
-  async function empezar(materia: string, app: string) {
+  async function empezar(materia: string, app: string, idioma: Idioma) {
     setError(null);
     setLineas([]);
     setSilencio(false);
@@ -359,7 +359,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     setMarca(null);
     setUltimaMateria(materia);
     try {
-      const id = await crearClase(materia, app);
+      const id = await crearClase(materia, app, idioma);
       setEnCurso({ id, materia, app });
       setFase("cargando");
       setVista({ tipo: "vivo" });

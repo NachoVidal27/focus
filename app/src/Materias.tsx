@@ -2,7 +2,8 @@
 // No está en el mockup: sigue el estilo de las otras tarjetas de Ajustes.
 import { useState } from "react";
 import {
-  borrarHorario, borrarMateria, cambiarSemestre, COLORES, crearHorario, crearMateria, editarMateria, MAX_MATERIAS, type Horario, type Materia,
+  borrarHorario, borrarMateria, cambiarSemestre, COLORES, crearHorario, crearMateria, editarMateria, IDIOMAS, MAX_MATERIAS, type Horario, type Idioma,
+  type Materia,
 } from "./base";
 import { DIAS, DIAS_CORTOS, fechaDe } from "./fechas";
 import { IconoCerrar } from "./Iconos";
@@ -71,6 +72,10 @@ function FilaMateria({ materia, horarios, semestre, hacer }: FilaProps) {
           onClick={() => hacer(() => editarMateria({ ...materia, color: siguienteColor }, materia.nombre))} />
         <input className="campo nombre-materia" aria-label="Nombre de la materia" value={nombre}
           onChange={(e) => setNombre(e.target.value)} onBlur={guardarNombre} onKeyDown={(e) => e.key === "Enter" && guardarNombre()} />
+        <select className="campo idioma" aria-label={`Idioma de ${materia.nombre}`} title="Idioma en que se dicta: Whisper transcribe en ese idioma"
+          value={materia.idioma} onChange={(e) => hacer(() => editarMateria({ ...materia, idioma: e.target.value as Idioma }, materia.nombre))}>
+          {(Object.keys(IDIOMAS) as Idioma[]).map((i) => <option key={i} value={i}>{IDIOMAS[i]}</option>)}
+        </select>
         {borrando ? (
           <>
             <button className="secundario chico peligro" onClick={() => hacer(() => borrarMateria(materia.id))}>Sí, quitarla</button>

@@ -152,7 +152,8 @@ class Sesion(threading.Thread):
 
     def _en_vivo(self):
         self._estado("cargando")
-        transcriptor = Transcriptor(self.modelos / "openvino-small-int8", self.dispositivo, self.glosario)
+        transcriptor = Transcriptor(self.modelos / "openvino-small-int8", self.dispositivo, self.glosario,
+                                    self.base.idioma(self.clase_id))
         log.info("Modelo chico cargado en %.1f s", transcriptor.carga_s)
         escucha = Escucha(self.pid, self.ruta_audio)
         self.base.estado(self.clase_id, "grabando", audio=str(self.ruta_audio))
@@ -199,7 +200,8 @@ class Sesion(threading.Thread):
 
     def _post_clase(self):
         self._estado("procesando")
-        transcriptor = Transcriptor(self.modelos / "openvino-large-v3-turbo-int8", self.dispositivo, self.glosario)
+        transcriptor = Transcriptor(self.modelos / "openvino-large-v3-turbo-int8", self.dispositivo, self.glosario,
+                                    self.base.idioma(self.clase_id))
         log.info("Modelo grande cargado en %.1f s", transcriptor.carga_s)
         audio = leer_wav(self.ruta_audio)
         tramos = cortar_en_silencios(audio)

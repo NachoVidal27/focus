@@ -212,9 +212,14 @@ class Cortador:
 
 
 class Transcriptor:
-    """Whisper con OpenVINO (decisión 0001): small en vivo, en la Iris Xe ("GPU.0")."""
+    """Whisper con OpenVINO (decisión 0001): small en vivo, en la Iris Xe ("GPU.0").
 
-    def __init__(self, carpeta, dispositivo, glosario=None):
+    El idioma se le dice siempre (decisión 0007): si tiene que adivinarlo, con frases cortas se equivoca, y
+    si se le dice uno distinto del que se habla, traduce mal y se queda repitiendo la misma frase."""
+
+    REPETICIONES = 2  # una frase idéntica a las dos anteriores es Whisper trabado: se descarta
+
+    def __init__(self, carpeta, dispositivo, glosario=None, idioma="es"):
         import openvino_genai
 
         t = time.perf_counter()
@@ -222,11 +227,25 @@ class Transcriptor:
         self.carga_s = time.perf_counter() - t
         # El glosario se le pasa a Whisper como "texto previo": así reconoce mejor siglas y nombres.
         self.glosario = glosario
+        self.idioma = idioma
+        self.ultimas = []  # las últimas frases, normalizadas, para detectar repeticiones
 
     def transcribir(self, audio):
         extra = {"initial_prompt": self.glosario} if self.glosario else {}
-        r = self.modelo.generate(audio, language="<|es|>", task="transcribe", return_timestamps=True, **extra)
-        return [(c.start_ts, c.text.strip()) for c in r.chunks if c.text.strip()]
+        r = self.modelo.generate(audio, language=f"<|{self.idioma}|>", task="transcribe", return_timestamps=True, **extra)
+        return self.sin_repetir([(c.start_ts, c.text.strip()) for c in r.chunks if c.text.strip()])
+
+    def sin_repetir(self, frases):
+        """Saca la tercera vez seguida (y las siguientes) que aparece la misma frase. Sigue la cuenta entre
+        llamadas, porque en vivo cada tramo de audio se transcribe por separado."""
+        quedan = []
+        for s, texto in frases:
+            clave = "".join(ch for ch in texto.lower() if ch.isalnum())
+            if clave and self.ultimas.count(clave) == self.REPETICIONES == len(self.ultimas):
+                continue
+            self.ultimas = [*self.ultimas, clave][-self.REPETICIONES:]
+            quedan.append((s, texto))
+        return quedan
 
 
 class Escucha:

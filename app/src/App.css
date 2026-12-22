@@ -396,3 +396,7 @@ button.pastilla-color:hover, button.bloque:hover { background: color-mix(in srgb
   .panel-abajo, .calendario { flex-direction: column; }
   .calendario aside { width: auto; }
 }
+
+/* idioma de la materia (decisión 0007) */
+.fila-materia .en-linea .campo.idioma, .en-linea.otra-materia select.campo { flex: 0 0 auto; width: 112px; }
+.otra-materia { margin-top: 0; }

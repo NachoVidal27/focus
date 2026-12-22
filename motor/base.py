@@ -119,6 +119,10 @@ class Base:
     def materia(self, clase_id):
         return self._filas("SELECT materia FROM clases WHERE id = ?", clase_id)[0]["materia"]
 
+    def idioma(self, clase_id):
+        """'es' o 'en': lo eligió la app al crear la clase (decisión 0007)."""
+        return self._filas("SELECT idioma FROM clases WHERE id = ?", clase_id)[0]["idioma"]
+
     def dia_de_clase(self, clase_id):
         """La fecha (date) en que se dio la clase, en hora local."""
         inicio = self._filas("SELECT inicio FROM clases WHERE id = ?", clase_id)[0]["inicio"]

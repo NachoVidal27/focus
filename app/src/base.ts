@@ -30,12 +30,14 @@ function ahora() {
   );
 }
 
-export async function crearClase(materia: string, app: string): Promise<number> {
-  await crearMateria(materia); // una materia nueva escrita al iniciar queda en la lista, si hay lugar
-  const r = await (await base()).execute("INSERT INTO clases (materia, app, inicio) VALUES ($1, $2, $3)", [
+/** idioma: el que va a usar Whisper en las dos pasadas (decisión 0007). */
+export async function crearClase(materia: string, app: string, idioma: Idioma): Promise<number> {
+  await crearMateria(materia, idioma); // una materia nueva escrita al iniciar queda en la lista, si hay lugar
+  const r = await (await base()).execute("INSERT INTO clases (materia, app, inicio, idioma) VALUES ($1, $2, $3, $4)", [
     materia,
     app,
     ahora(),
+    idioma,
   ]);
   return r.lastInsertId as number;
 }
@@ -165,30 +167,32 @@ export async function guardarAjuste(clave: string, valor: string) {
 
 // ---------- materias (decisión 0006: tienen tabla propia, con su color y su horario) ----------
 
-export type Materia = { id: number; nombre: string; color: string };
+export type Idioma = "es" | "en";
+export const IDIOMAS: Record<Idioma, string> = { es: "Español", en: "Inglés" };
+export type Materia = { id: number; nombre: string; color: string; idioma: Idioma };
 
 // los tres colores aprobados en la guía de estilo; la cuarta materia repite el primero
 export const COLORES = ["#3DD9C5", "#FFA24C", "#F57FBF"];
 export const MAX_MATERIAS = 4;
 
 export async function listarMaterias(): Promise<Materia[]> {
-  return (await base()).select<Materia[]>("SELECT id, nombre, color FROM materias ORDER BY id");
+  return (await base()).select<Materia[]>("SELECT id, nombre, color, idioma FROM materias ORDER BY id");
 }
 
 /** La agrega si no existe y todavía hay lugar. Devuelve false si no la pudo agregar por el máximo. */
-export async function crearMateria(nombre: string): Promise<boolean> {
+export async function crearMateria(nombre: string, idioma: Idioma = "es"): Promise<boolean> {
   const db = await base();
   const materias = await listarMaterias();
   if (!nombre || materias.some((m) => m.nombre === nombre)) return true;
   if (materias.length >= MAX_MATERIAS) return false;
-  await db.execute("INSERT INTO materias (nombre, color) VALUES ($1, $2)", [nombre, COLORES[materias.length % COLORES.length]]);
+  await db.execute("INSERT INTO materias (nombre, color, idioma) VALUES ($1, $2, $3)", [nombre, COLORES[materias.length % COLORES.length], idioma]);
   return true;
 }
 
 /** Cambiar el nombre también lo cambia en sus clases, que guardan el nombre. */
 export async function editarMateria(m: Materia, nombreAnterior: string) {
   const db = await base();
-  await db.execute("UPDATE materias SET nombre = $1, color = $2 WHERE id = $3", [m.nombre, m.color, m.id]);
+  await db.execute("UPDATE materias SET nombre = $1, color = $2, idioma = $3 WHERE id = $4", [m.nombre, m.color, m.idioma, m.id]);
   if (m.nombre !== nombreAnterior) await db.execute("UPDATE clases SET materia = $1 WHERE materia = $2", [m.nombre, nombreAnterior]);
 }
 

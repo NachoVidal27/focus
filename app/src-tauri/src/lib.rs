@@ -57,6 +57,12 @@ fn migraciones() -> Vec<Migration> {
             sql: include_str!("../../../db/migraciones/0004_calendario.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 5,
+            description: "idioma de cada materia y de cada clase",
+            sql: include_str!("../../../db/migraciones/0005_idioma.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
