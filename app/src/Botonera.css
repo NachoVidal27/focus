@@ -8,6 +8,7 @@ html, body, #root { height: 100%; margin: 0; background: transparent; overflow: 
 @keyframes abrir { from { opacity: 0.4; transform: scale(0.94); } }
 .reloj { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 10px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: grab; }
 .reloj *, .chica * { pointer-events: none; }
+.reloj span { max-width: 210px; overflow: hidden; text-overflow: ellipsis; }
 .punto { width: 8px; height: 8px; border-radius: 50%; background: #f87171; }
 .punto.pausa { border-radius: 2px; background: #c6c7cf; }
 .separador { width: 1px; height: 24px; background: rgba(255, 255, 255, 0.14); }
@@ -17,6 +18,7 @@ html, body, #root { height: 100%; margin: 0; background: transparent; overflow: 
 .accion:disabled { opacity: 0.35; cursor: default; }
 .accion.marcado { background: rgba(255, 255, 255, 0.08); animation: marcar 0.25s ease-out; }
 .accion.marcado.importante { color: var(--acento); }
+.accion.activa { background: rgba(255, 255, 255, 0.08); color: var(--acento); }
 @keyframes marcar { 50% { transform: scale(1.2); } }
 .cartel { padding: 6px 10px; border-radius: 6px; background: rgba(52, 54, 64, 0.95); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 12px; white-space: nowrap; }
 .cartel:empty { visibility: hidden; }

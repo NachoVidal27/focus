@@ -12,16 +12,17 @@ export type EstadoBotonera = {
   sinAudio: boolean;
   terminaA: number | null; // hora (en ms) en que la clase termina sola por silencio, si nadie dice que sigue
   cerrada: { app: string; desde: number } | null; // la app de la clase se cerró, y a qué hora (en ms)
+  preguntas: { activas: boolean; cadaMin: number };
   marca: { n: number; tipo: TipoMarca; guardada: boolean } | null; // la última; n cambia con cada una
 };
-export type AccionBotonera = "lista" | "abrir" | "pausar" | "reanudar" | "seguir" | "terminar" | TipoMarca;
+export type AccionBotonera = "lista" | "abrir" | "pausar" | "reanudar" | "seguir" | "terminar" | "preguntas" | TipoMarca;
 
 const ESTADO = "botonera:estado";
 const ACCION = "botonera:accion";
 const MOVIDA = "botonera:movida";
 
 // Más grande que la píldora, para que entre el cartelito de cada botón. Lo que sobra deja pasar los clics.
-const ANCHO = 440;
+const ANCHO = 540;
 const ALTO = 112;
 const MARGEN = 24; // con los 12 px de abajo de la ventana, queda a 36 px del borde, como en el mockup
 

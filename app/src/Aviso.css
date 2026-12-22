@@ -1,0 +1,14 @@
+/* Siempre oscuro, como la botonera: flota sobre Zoom, no sobre Focus. */
+html, body, #root { height: 100%; margin: 0; background: transparent; overflow: hidden; }
+* { box-sizing: border-box; }
+#root { display: grid; place-items: center; user-select: none; cursor: default; font: 500 14px "Manrope Variable", "Segoe UI", sans-serif; color: #ededf0; }
+.aviso-flotante { width: 340px; min-height: 60px; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px; border-radius: 12px; background: rgba(52, 54, 64, 0.96); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35); animation: subir 0.2s ease-out; }
+@keyframes subir { from { opacity: 0; transform: translateY(8px); } }
+.aviso-flotante svg { flex-shrink: 0; }
+.aviso-flotante > svg { color: var(--acento); }
+.aviso-flotante span { flex: 1; }
+.aviso-flotante button { height: 44px; border: 0; border-radius: 10px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.aviso-flotante button:hover { background: rgba(255, 255, 255, 0.08); }
+.aviso-flotante .abrir { padding: 0 12px; font-weight: 700; color: var(--acento); }
+.aviso-flotante .cerrar { width: 36px; display: grid; place-items: center; color: #c6c7cf; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
