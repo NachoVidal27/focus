@@ -5,6 +5,7 @@ import type { Evento, FechaDetectada, Horario, Materia, TipoEvento } from "./bas
 import {
   aFecha, clasesEntre, DIAS_CORTOS, diasHasta, fechaDe, lunesDe, sumarDias, TIPOS, type Ocurrencia,
 } from "./fechas";
+import { CampoFecha, CampoHora } from "./Campos";
 import { minuto } from "./formato";
 import { IconoCerrar, IconoSeguir, IconoVolver } from "./Iconos";
 
@@ -273,11 +274,11 @@ export function FormEvento({ agenda, borrador, guardar, borrar, cerrar }: FormPr
         <div className="en-linea">
           <label>
             <span className="nombre-campo">Día</span>
-            <input className="campo" type="date" value={b.fecha} onChange={(e) => cambiar({ fecha: e.target.value })} />
+            <CampoFecha valor={b.fecha} alCambiar={(fecha) => cambiar({ fecha })} />
           </label>
           <label>
             <span className="nombre-campo">Hora (opcional)</span>
-            <input className="campo" type="time" value={b.hora ?? ""} onChange={(e) => cambiar({ hora: e.target.value || null })} />
+            <CampoHora valor={b.hora ?? ""} alCambiar={(h) => cambiar({ hora: h || null })} />
           </label>
         </div>
         <div className="pie">

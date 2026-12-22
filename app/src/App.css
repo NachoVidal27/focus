@@ -377,8 +377,16 @@ button.pastilla-color:hover, button.bloque:hover { background: color-mix(in srgb
 .chip.horario { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; font-size: 13px; }
 .chip.horario button { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--secundario); }
 .chip.horario button:hover { background: var(--activo); }
-.agregar-horario { margin-top: 0; }
-.agregar-horario .campo { flex: 0 1 auto; height: 32px; padding: 0 8px; font-size: 13px; }
+.agregar-horario { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-radius: 12px; background: var(--hundido); }
+.agregar-horario .campo { height: 32px; padding: 0 10px; font-size: 13px; background: var(--ventana); }
+.agregar-horario select.campo { width: 130px; }
+.agregar-horario .cancelar { margin-left: auto; } /* los botones quedan a la derecha, también si bajan de renglón */
+
+/* fecha y hora con formato fijo (Campos.tsx) */
+.campo.fecha { width: 124px; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.campo.hora { width: 72px; flex: 0 0 auto; text-align: center; font-variant-numeric: tabular-nums; }
+.campo.invalido { border-color: var(--mal); }
+.dialogo .campo.fecha, .dialogo .campo.hora { width: 100%; }
 .campo.corto { width: 90px; text-align: center; }
 .interruptor { width: 20px; height: 20px; accent-color: var(--acento); flex-shrink: 0; }
 

@@ -6,6 +6,7 @@ import {
   type Materia,
 } from "./base";
 import { DIAS, DIAS_CORTOS, fechaDe } from "./fechas";
+import { CampoFecha, CampoHora } from "./Campos";
 import { IconoCerrar } from "./Iconos";
 
 type Props = { materias: Materia[]; horarios: Horario[]; semestre: string | undefined; cambio: () => void; error: (e: unknown) => void };
@@ -33,11 +34,9 @@ export function MateriasYHorarios({ materias, horarios, semestre, cambio, error 
       </div>
       <div className="en-linea semestre">
         <span className="nombre-campo">Semestre</span>
-        <input className="campo" type="date" aria-label="Primer día del semestre" value={sem.desde}
-          onChange={(e) => e.target.value && hacer(() => cambiarSemestre(e.target.value, sem.hasta))} />
+        <CampoFecha etiqueta="Primer día del semestre" valor={sem.desde} alCambiar={(d) => hacer(() => cambiarSemestre(d, sem.hasta))} />
         <span className="ayuda">al</span>
-        <input className="campo" type="date" aria-label="Último día del semestre" value={sem.hasta}
-          onChange={(e) => e.target.value && hacer(() => cambiarSemestre(sem.desde, e.target.value))} />
+        <CampoFecha etiqueta="Último día del semestre" valor={sem.hasta} alCambiar={(d) => hacer(() => cambiarSemestre(sem.desde, d))} />
       </div>
 
       {materias.map((m) => (
@@ -62,6 +61,7 @@ function FilaMateria({ materia, horarios, semestre, hacer }: FilaProps) {
   const [inicio, setInicio] = useState("19:00");
   const [fin, setFin] = useState("22:00");
   const [borrando, setBorrando] = useState(false);
+  const [agregando, setAgregando] = useState(false);
   const siguienteColor = COLORES[(COLORES.indexOf(materia.color) + 1) % COLORES.length];
   const guardarNombre = () => nombre.trim() && nombre.trim() !== materia.nombre && hacer(() => editarMateria({ ...materia, nombre: nombre.trim() }, materia.nombre));
 
@@ -93,18 +93,25 @@ function FilaMateria({ materia, horarios, semestre, hacer }: FilaProps) {
             <button aria-label={`Quitar ${DIAS[h.dia - 1]} de ${h.inicio} a ${h.fin}`} onClick={() => hacer(() => borrarHorario(h.id))}><IconoCerrar /></button>
           </span>
         ))}
-        <form className="en-linea agregar-horario" onSubmit={(e) => {
+        {!agregando && <button className="pastilla" onClick={() => setAgregando(true)}>+ Día de clase</button>}
+      </div>
+      {/* El formulario se abre aparte: día y horas en una fila que ocupa todo el ancho, y nada se sale de la tarjeta. */}
+      {agregando && (
+        <form className="agregar-horario" onSubmit={(e) => {
           e.preventDefault();
-          if (inicio < fin) hacer(() => crearHorario({ materia_id: materia.id, dia, inicio, fin, ...semestre }));
+          if (inicio < fin) { hacer(() => crearHorario({ materia_id: materia.id, dia, inicio, fin, ...semestre })); setAgregando(false); }
         }}>
-          <select className="campo" aria-label="Día" value={dia} onChange={(e) => setDia(Number(e.target.value))}>
+          <select className="campo" aria-label="Día" value={dia} onChange={(e) => setDia(Number(e.target.value))} autoFocus>
             {DIAS.map((d, i) => <option key={d} value={i + 1}>{d}</option>)}
           </select>
-          <input className="campo" type="time" aria-label="Empieza" value={inicio} onChange={(e) => setInicio(e.target.value)} />
-          <input className="campo" type="time" aria-label="Termina" value={fin} onChange={(e) => setFin(e.target.value)} />
-          <button className="pastilla" disabled={!(inicio < fin)}>+ Día de clase</button>
+          <span className="ayuda">de</span>
+          <CampoHora etiqueta="Empieza" valor={inicio} alCambiar={setInicio} />
+          <span className="ayuda">a</span>
+          <CampoHora etiqueta="Termina" valor={fin} alCambiar={setFin} />
+          <button type="button" className="secundario chico cancelar" onClick={() => setAgregando(false)}>Cancelar</button>
+          <button className="primario chico" disabled={!inicio || !(inicio < fin)}>Guardar</button>
         </form>
-      </div>
+      )}
     </div>
   );
 }
