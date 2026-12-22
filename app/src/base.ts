@@ -1,5 +1,5 @@
 // Lectura de la base SQLite desde la ventana (decisión 0003).
-// La app solo ESCRIBE clases, marcas, ajustes, materias, horarios, eventos, fechas_descartadas y avisos;
+// La app solo ESCRIBE clases, marcas, ajustes, materias, horarios, eventos, fechas_descartadas, avisos, respuestas y votos;
 // todas las demás las escribe el motor.
 import Database from "@tauri-apps/plugin-sql";
 
@@ -152,7 +152,7 @@ export const guardarTope = (usd: number) => guardarAjuste("tope_usd", String(usd
 
 // ---------- ajustes ----------
 
-/** tope_usd, tema, acento, app_audio y botonera (su posición). La clave de Claude no está acá: la guarda Windows. */
+/** tope_usd, tema, acento, app_audio, preguntas_cada y botonera (su posición). La clave de Claude no está acá: la guarda Windows. */
 export async function leerAjustes(): Promise<Record<string, string>> {
   const filas = await (await base()).select<{ clave: string; valor: string }[]>("SELECT clave, valor FROM ajustes");
   return Object.fromEntries(filas.map((f) => [f.clave, f.valor]));
@@ -307,6 +307,99 @@ export async function cuentasDeClase(claseId: number): Promise<{ temas: number; 
     [claseId],
   );
   return r;
+}
+
+// ---------- preguntas (decisión 0008) ----------
+
+export type Pregunta = {
+  id: number;
+  clase_id: number;
+  tema_id: number | null;
+  tema: string | null;
+  indice: number; // qué lugar ocupa su tema en la clase, para abrir el resumen ahí
+  inicio_s: number;
+  enunciado: string;
+  opciones: string[];
+  correcta: number;
+  explicacion: string;
+  voto: 1 | -1 | null;
+  repasar: number;
+};
+/** De qué preguntar: una clase, uno de sus temas, una materia, o lo que llegó en la clase que se está dando. */
+export type Alcance = { clase: number; tema?: number } | { materia: string } | { vivo: number };
+
+/** Primero las falladas que siguen para repasar, después las nuevas y al final las que hace más que no salen. */
+export async function preguntasPara(alcance: Alcance): Promise<Pregunta[]> {
+  const [donde, valor] =
+    "vivo" in alcance ? ["p.clase_id = $1 AND p.estado = 'sin_revisar' AND NOT EXISTS (SELECT 1 FROM respuestas WHERE pregunta_id = p.id)", alcance.vivo]
+    : "materia" in alcance ? ["c.materia = $1 AND p.estado = 'vigente'", alcance.materia]
+    : alcance.tema !== undefined ? ["p.tema_id = $1 AND p.estado = 'vigente'", alcance.tema]
+    : ["p.clase_id = $1 AND p.estado = 'vigente'", alcance.clase];
+  const filas = await (await base()).select<(Omit<Pregunta, "opciones"> & { opciones: string })[]>(
+    `SELECT p.id, p.clase_id, p.tema_id, t.titulo AS tema, p.inicio_s, p.enunciado, p.opciones, p.correcta, p.explicacion, v.valor AS voto,
+            (SELECT count(*) FROM temas x WHERE x.clase_id = p.clase_id AND x.es_contenido AND x.inicio_s < t.inicio_s) AS indice,
+            p.id IN (SELECT pregunta_id FROM para_repasar) AS repasar,
+            (SELECT max(fecha) FROM respuestas WHERE pregunta_id = p.id) AS ultima
+       FROM preguntas p JOIN clases c ON c.id = p.clase_id
+       LEFT JOIN temas t ON t.id = p.tema_id
+       LEFT JOIN votos v ON v.pregunta_id = p.id
+      WHERE ${donde} AND coalesce(v.valor, 0) != -1
+      ORDER BY repasar DESC, coalesce(ultima, ''), p.clase_id, p.inicio_s, p.id`,
+    [valor],
+  );
+  return filas.map((f) => ({ ...f, opciones: JSON.parse(f.opciones) }));
+}
+
+export type Cuestionario = {
+  estado: "procesando" | "listo" | "frenado" | "error" | null; // null: nunca se pidieron
+  error: string | null;
+  total: number;
+  repasar: number;
+};
+
+export async function cuestionarioDe(claseId: number): Promise<Cuestionario> {
+  const [r] = await (await base()).select<Cuestionario[]>(
+    `SELECT (SELECT estado FROM cuestionarios WHERE clase_id = $1) AS estado,
+            (SELECT error FROM cuestionarios WHERE clase_id = $1) AS error,
+            count(p.id) AS total, count(r.pregunta_id) AS repasar
+       FROM preguntas p
+       LEFT JOIN para_repasar r ON r.pregunta_id = p.id
+      WHERE p.clase_id = $1 AND p.estado = 'vigente' AND p.id NOT IN (SELECT pregunta_id FROM votos WHERE valor = -1)`,
+    [claseId],
+  );
+  return r;
+}
+
+export type TemaConPreguntas = { id: number; clase_id: number; titulo: string; dia_clase: string; cuantas: number };
+
+export async function temasConPreguntas(materia: string): Promise<TemaConPreguntas[]> {
+  return (await base()).select<TemaConPreguntas[]>(
+    `SELECT t.id, t.clase_id, t.titulo, c.inicio AS dia_clase, count(*) AS cuantas
+       FROM preguntas p JOIN temas t ON t.id = p.tema_id JOIN clases c ON c.id = p.clase_id
+      WHERE c.materia = $1 AND p.estado = 'vigente' AND p.id NOT IN (SELECT pregunta_id FROM votos WHERE valor = -1)
+      GROUP BY t.id ORDER BY c.id DESC, t.inicio_s`,
+    [materia],
+  );
+}
+
+/** elegida null: quedó sin responder en un simulacro, y cuenta como error. */
+export async function guardarRespuestas(respuestas: { pregunta: Pregunta; elegida: number | null }[], origen: "vivo" | "estudio" | "simulacro") {
+  const fecha = ahora();
+  const valores = respuestas.flatMap(({ pregunta: p, elegida }) => [p.id, elegida, elegida === p.correcta ? 1 : 0, origen, fecha]);
+  const filas = respuestas.map((_, i) => `(${[1, 2, 3, 4, 5].map((n) => `$${i * 5 + n}`).join(", ")})`);
+  // todas en una sola orden: o quedan todas o ninguna
+  await (await base()).execute(`INSERT INTO respuestas (pregunta_id, elegida, acierto, origen, fecha) VALUES ${filas.join(", ")}`, valores);
+}
+
+export async function votar(preguntaId: number, valor: 1 | -1 | null) {
+  const db = await base();
+  if (valor === null) await db.execute("DELETE FROM votos WHERE pregunta_id = $1", [preguntaId]);
+  else
+    await db.execute(
+      `INSERT INTO votos (pregunta_id, valor, fecha) VALUES ($1, $2, $3)
+       ON CONFLICT (pregunta_id) DO UPDATE SET valor = excluded.valor, fecha = excluded.fecha`,
+      [preguntaId, valor, ahora()],
+    );
 }
 
 /** Número de clase dentro de su materia: la primera es la 1. */

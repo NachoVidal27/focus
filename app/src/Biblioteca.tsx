@@ -1,7 +1,7 @@
 // Biblioteca: las clases de una materia, los temas de una clase y el detalle de cada tema.
 // Cada nivel se abre en la misma ventana, para que ninguna pantalla quede cargada.
 import type { ReactNode } from "react";
-import { numeroDe, type Clase, type Gasto, type Marca, type Materia, type Pausa, type Resumen, type Segmento, type Tema } from "./base";
+import { numeroDe, type Clase, type Cuestionario, type Gasto, type Marca, type Materia, type Pausa, type Resumen, type Segmento, type Tema } from "./base";
 import { dia, dolares, duracion, hora, mesActual, minuto, plural } from "./formato";
 import { IconoBiblioteca, IconoImportante, IconoListo, IconoRepasar, IconoSeguir, IconoVolver } from "./Iconos";
 import { contar, lineasDe, marcasEntre } from "./marcas";
@@ -13,6 +13,7 @@ export type Abierta = {
   pausas: Pausa[];
   resumen: Resumen | null;
   temas: Tema[];
+  cuestionario: Cuestionario;
 };
 
 export const contenidos = (temas: Tema[]) => temas.filter((t) => t.es_contenido);
@@ -89,28 +90,36 @@ type ClaseProps = {
   abrirTema: (indice: number) => void;
   abrirTranscripcion: () => void;
   abrirConfiguracion: () => void;
+  abrirCuestionario: () => void;
+  pedirPreguntas: (mas: boolean) => void;
 };
 
 export function VistaClase(p: ClaseProps) {
-  const { clase, temas, resumen, segmentos, marcas } = p.abierta;
+  const { clase, temas, resumen, segmentos, marcas, cuestionario: preguntas } = p.abierta;
   const deEstudio = contenidos(temas);
   const otros = temas.filter((t) => !t.es_contenido);
   const listo = resumen?.estado === "listo";
   // si todavía faltan o fallaron algunos, igual mostramos los que ya se resumieron
   const mostrarTemas = listo || deEstudio.some((t) => t.resumen);
   const total = clase.duracion_s ?? segmentos[segmentos.length - 1]?.inicio_s ?? 0;
-  const datos = [total > 0 && duracion(total), mostrarTemas && plural(deEstudio.length, "tema", "temas"), ...contar(marcas).map((c) => c.texto)];
+  const datos = [total > 0 && duracion(total), mostrarTemas && plural(deEstudio.length, "tema", "temas"), ...contar(marcas).map((c) => c.texto),
+    preguntas.total > 0 && plural(preguntas.total, "pregunta", "preguntas"), preguntas.repasar > 0 && `${preguntas.repasar} para repasar`];
   return (
     <>
       <button className="volver" onClick={p.volver}><IconoVolver />{clase.materia || "Tus clases"}</button>
-      <div>
-        <div className="etiqueta">{clase.materia || "Sin materia"} · {dia(clase.inicio)}</div>
-        <h1>Clase {p.numero}</h1>
-        <div className="bajo-titulo">
+      <div className="encabezado-clase">
+        <div>
+          <div className="etiqueta">{clase.materia || "Sin materia"} · {dia(clase.inicio)}</div>
+          <h1>Clase {p.numero}</h1>
           <p>{datos.filter(Boolean).join(" · ")}</p>
+        </div>
+        <div className="acciones-clase">
           {segmentos.length > 0 && <button className="secundario" onClick={p.abrirTranscripcion}>Transcripción</button>}
+          {preguntas.total > 0 && <button className="primario" onClick={p.abrirCuestionario}>Tomar cuestionario</button>}
+          <BotonPreguntas {...p} />
         </div>
       </div>
+      <FallaPreguntas {...p} />
 
       {listo ? (
         <div className="completo" role="status">
@@ -168,6 +177,28 @@ export function VistaClase(p: ClaseProps) {
         </section>
       )}
     </>
+  );
+}
+
+/** Crea las preguntas de la clase, pide más o reintenta lo que falló. */
+function BotonPreguntas({ abierta: { cuestionario: c, temas }, hayClave, pedirPreguntas }: ClaseProps) {
+  if (!hayClave || contenidos(temas).length === 0) return null; // salen de los temas: primero tienen que estar
+  const fallo = c.estado === "frenado" || c.estado === "error";
+  return (
+    <button className="secundario" disabled={c.estado === "procesando"} onClick={() => pedirPreguntas(!fallo && c.estado !== null)}>
+      {c.estado === "procesando" ? "Creando preguntas…" : fallo ? "Reintentar preguntas" : c.total > 0 ? "Generar más preguntas" : "Crear preguntas"}
+    </button>
+  );
+}
+
+/** Por qué faltan preguntas, si el tope las frenó o algo falló. */
+function FallaPreguntas({ abierta: { cuestionario: c }, abrirConfiguracion }: ClaseProps) {
+  if (c.estado !== "frenado" && c.estado !== "error") return null;
+  return (
+    <div className="falla-preguntas" role="status">
+      <span>{c.estado === "frenado" ? "Preguntas frenadas: " : "No se pudieron crear todas las preguntas: "}{c.error}</span>
+      {c.estado === "frenado" && <button className="secundario chico" onClick={abrirConfiguracion}>Ampliar tope</button>}
+    </div>
   );
 }
 
@@ -262,9 +293,10 @@ function Paso({ estado, children }: { estado: "listo" | "ahora" | "falta"; child
 
 // ---------- un tema ----------
 
-type TemaProps = { abierta: Abierta; numero: number; indice: number; volver: () => void; abrirTema: (indice: number) => void };
+type TemaProps = { abierta: Abierta; numero: number; indice: number; volver: () => void; abrirTema: (indice: number) => void;
+  abrirCuestionario: (temaId: number) => void };
 
-export function VistaTema({ abierta, numero, indice, volver, abrirTema }: TemaProps) {
+export function VistaTema({ abierta, numero, indice, volver, abrirTema, abrirCuestionario }: TemaProps) {
   const temas = contenidos(abierta.temas);
   const t = temas[indice];
   if (!t) return null;
@@ -275,6 +307,7 @@ export function VistaTema({ abierta, numero, indice, volver, abrirTema }: TemaPr
       <div className="navegacion">
         <button className="volver" onClick={volver}><IconoVolver />{abierta.clase.materia || "Sin materia"} · Clase {numero}</button>
         <div>
+          {abierta.cuestionario.total > 0 && <button className="pastilla" onClick={() => abrirCuestionario(t.id)}>Preguntas de este tema</button>}
           <button className="pastilla" disabled={indice === 0} onClick={() => abrirTema(indice - 1)}>← Anterior</button>
           <span>{indice + 1} de {temas.length}</span>
           <button className="pastilla" disabled={indice === temas.length - 1} onClick={() => abrirTema(indice + 1)}>Siguiente →</button>

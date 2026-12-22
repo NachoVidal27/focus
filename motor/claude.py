@@ -1,14 +1,16 @@
-"""Todo lo que tiene que ver con hablarle a Claude: la clave, los precios y los dos pedidos.
+"""Todo lo que tiene que ver con hablarle a Claude: la clave, los precios y los pedidos.
 
 - Paso 1, Haiku: lee la clase entera (líneas numeradas), dice en qué línea empieza cada tema y anota
   las fechas que se dijeron (entregas, parciales...) para sugerirlas en el calendario.
 - Paso 2, Sonnet: lee solo las líneas de un tema y escribe sus puntos clave.
+- Preguntas, Haiku: las escribe leyendo un tramo de la clase, y revisa las que salieron en vivo.
 
-Los dos devuelven JSON con una forma fija ("salida estructurada"): la API garantiza que respeta el
+Todos devuelven JSON con una forma fija ("salida estructurada"): la API garantiza que respeta el
 esquema, así no hay que interpretar texto libre. En lugar de minutos les pedimos números de línea,
 que son fáciles de verificar; el minuto exacto lo ponemos nosotros.
 """
 import json
+import random
 from datetime import date, datetime
 
 import anthropic
@@ -119,6 +121,38 @@ Recibís el tramo de la transcripción donde se trató el tema. Cada línea empi
 Usá solo lo que se dijo en la clase: no agregues conocimientos ni ejemplos propios. Si algo se entiende a medias, decilo en lugar de completarlo. Escribí en español rioplatense, claro y directo."""
 
 
+_PREGUNTA = dict(enunciado=_TEXTO, correcta=_TEXTO, distractores={"type": "array", "items": _TEXTO}, explicacion=_TEXTO,
+                 linea=_ENTERO)
+ESQUEMA_PREGUNTAS = _objeto(preguntas={"type": "array", "items": _objeto(**_PREGUNTA)})
+ESQUEMA_REVISION = _objeto(revisiones={"type": "array", "items": _objeto(
+    numero=_ENTERO, veredicto={"type": "string", "enum": ["bien", "corregir", "descartar"]}, **_PREGUNTA)})
+
+_REGLAS_PREGUNTA = """- enunciado: una pregunta que haga pensar: aplicar la idea a un caso, comparar, encontrar la causa o el error. No preguntes por una frase textual, un número suelto ni algo anecdótico de la clase. Tiene que entenderse sola, sin decir "según el docente" ni "en la clase".
+- correcta: la respuesta correcta, una sola y sin discusión según lo que se explicó.
+- distractores: exactamente 3 respuestas incorrectas pero creíbles, como los errores que comete alguien que entendió a medias. Del mismo largo y estilo que la correcta. Nunca absurdas, ni "todas las anteriores" o "ninguna".
+- explicacion: una a tres frases que digan por qué es esa y dónde está la confusión más común. Las opciones se mezclan, así que no las nombres por letra ni por posición.
+- linea: número de la línea donde se explica la respuesta.
+
+Usá solo lo que se explicó en la clase. La transcripción es automática y puede tener palabras mal reconocidas: si un tramo no se entiende, no preguntes sobre eso. Escribí en español rioplatense, claro y directo."""
+
+SISTEMA_PREGUNTAS = f"""Escribís preguntas de opción múltiple para que un estudiante universitario compruebe si entendió un tramo de su clase.
+
+Cada línea de la transcripción empieza con su número entre corchetes. En cada pregunta:
+{_REGLAS_PREGUNTA}
+
+Cada pregunta trata una idea distinta y ninguna repite las que ya se hicieron. La cantidad pedida es un máximo: si el tramo da para menos preguntas buenas, devolvé menos. Si es charla, recreo, avisos o casi no hay contenido de estudio, devolvé la lista vacía. Nunca rellenes."""
+
+SISTEMA_REVISION = f"""Revisás preguntas de opción múltiple que se escribieron durante una clase universitaria a partir de una transcripción rápida, con errores. Ahora tenés la transcripción definitiva.
+
+Cada línea de la transcripción empieza con su número entre corchetes. Devolvé una revisión por cada pregunta, con su numero y un veredicto:
+- bien: la pregunta, la respuesta correcta y la explicación coinciden con lo que se dijo. Dejá los demás campos vacíos y linea en 0.
+- corregir: la idea sirve, pero algo salió de una palabra mal escuchada. Devolvé la pregunta completa ya corregida.
+- descartar: no tiene respaldo en la clase, es ambigua o no vale la pena. Dejá los demás campos vacíos y linea en 0.
+
+Cuando corrijas una pregunta:
+{_REGLAS_PREGUNTA}"""
+
+
 def numerar(segmentos):
     """[(segundo, texto)] -> '[0] texto', una por línea"""
     return "\n".join(f"[{i}] {texto}" for i, (_, texto) in enumerate(segmentos))
@@ -148,10 +182,41 @@ def pedido_resumen(materia, titulo, titulos, tramo):
                    f"<transcripcion>\n{numerar(tramo)}\n</transcripcion>", ESQUEMA_RESUMEN)
 
 
+def _lista(titulo, renglones):
+    return f"{titulo}\n" + "\n".join(f"- {r}" for r in renglones) + "\n\n" if renglones else ""
+
+
+def pedido_preguntas(materia, tema, tramo, cantidad, hechas=(), gustaron=(), no_gustaron=()):
+    """tema: el título, o None en las preguntas en vivo, que todavía no tienen tema."""
+    return _pedido(HAIKU, SISTEMA_PREGUNTAS,
+                   f"Materia: {materia or 'sin especificar'}\n" + (f"Tema: {tema}\n" if tema else "")
+                   + f"Cantidad: hasta {cantidad}\n\n"
+                   + _lista("Preguntas que ya se hicieron (no las repitas):", hechas)
+                   + _lista("Preguntas de esta materia que al estudiante le sirvieron:", gustaron)
+                   + _lista("Preguntas de esta materia que no le sirvieron (evitá ese estilo):", no_gustaron)
+                   + f"<transcripcion>\n{numerar(tramo)}\n</transcripcion>", ESQUEMA_PREGUNTAS)
+
+
+def pedido_revision(materia, segmentos, preguntas):
+    """preguntas: filas de la base. Se numeran desde 0, en el mismo orden."""
+    texto = "\n\n".join(
+        f"Pregunta {i}: {p['enunciado']}\nCorrecta: {(o := json.loads(p['opciones']))[p['correcta']]}\n"
+        f"Incorrectas: {' | '.join(x for j, x in enumerate(o) if j != p['correcta'])}\nExplicación: {p['explicacion']}"
+        for i, p in enumerate(preguntas))
+    return _pedido(HAIKU, SISTEMA_REVISION,
+                   f"Materia: {materia or 'sin especificar'}\n\n<preguntas>\n{texto}\n</preguntas>\n\n"
+                   f"<transcripcion>\n{numerar(segmentos)}\n</transcripcion>", ESQUEMA_REVISION)
+
+
 # ---------- respuestas ----------
 
 class RespuestaInvalida(Exception):
     pass
+
+
+class SinClave(Exception):
+    def __str__(self):
+        return "Falta la clave de Claude. Cargala en Configuración."
 
 
 def leer_json(mensaje):
@@ -200,3 +265,37 @@ def leer_resumen(mensaje, tramo):
     return {"idea_central": datos["idea_central"],
             "puntos": [{"texto": p["texto"], "ejemplo": p["ejemplo"],
                         "inicio_s": tramo[min(max(p["linea"], 0), ultima)][0]} for p in datos["puntos"]]}
+
+
+def _leer_pregunta(p, tramo):
+    """-> la pregunta lista para guardar, o None si vino incompleta. Las opciones las mezclamos nosotros:
+    los modelos tienden a poner la correcta siempre en el mismo lugar."""
+    enunciado, correcta, explicacion = (p[c].strip() for c in ("enunciado", "correcta", "explicacion"))
+    opciones = [correcta, *(d.strip() for d in p["distractores"])]
+    if not enunciado or not explicacion or not all(opciones) or len(opciones) != 4:
+        return None
+    if len({o.lower() for o in opciones}) != 4 or not 0 <= p["linea"] < len(tramo):
+        return None
+    random.shuffle(opciones)
+    return {"enunciado": enunciado, "opciones": opciones, "correcta": opciones.index(correcta),
+            "explicacion": explicacion, "inicio_s": tramo[p["linea"]][0]}
+
+
+def leer_preguntas(mensaje, tramo, cantidad):
+    leidas = [_leer_pregunta(p, tramo) for p in leer_json(mensaje)["preguntas"]]
+    return [p for p in leidas if p][:cantidad]
+
+
+def leer_revision(mensaje, segmentos, preguntas):
+    """-> (ids que quedan, ids que se descartan, {id: pregunta corregida}). Ante la duda, se descarta."""
+    revisiones = {r["numero"]: r for r in leer_json(mensaje)["revisiones"]}
+    bien, descartadas, corregidas = [], [], {}
+    for i, p in enumerate(preguntas):
+        r = revisiones.get(i)
+        if r and r["veredicto"] == "bien":
+            bien.append(p["id"])
+        elif r and r["veredicto"] == "corregir" and (nueva := _leer_pregunta(r, segmentos)):
+            corregidas[p["id"]] = nueva
+        else:
+            descartadas.append(p["id"])
+    return bien, descartadas, corregidas

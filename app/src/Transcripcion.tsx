@@ -146,9 +146,10 @@ type VivoProps = {
   terminar: () => void;
   pausar: (si: boolean) => void;
   seguir: () => void;
+  preguntas: { activas: boolean; pendientes: number; cambiar: () => void; responder: () => void };
 };
 
-export function ClaseEnVivo({ materia, app, cargando, terminando, pausada, cerrada, terminaA, silencio, lineas, terminar, pausar, seguir }: VivoProps) {
+export function ClaseEnVivo({ materia, app, cargando, terminando, pausada, cerrada, terminaA, silencio, lineas, terminar, pausar, seguir, preguntas }: VivoProps) {
   const [confirmar, setConfirmar] = useState(false);
   const [, latido] = useState(0);
   useEffect(() => {
@@ -178,6 +179,9 @@ export function ClaseEnVivo({ materia, app, cargando, terminando, pausada, cerra
             </div>
           ) : (
             <div className="botones">
+              <button className="secundario" aria-pressed={preguntas.activas} onClick={preguntas.cambiar} disabled={cargando || terminando}>
+                {preguntas.activas ? "Apagar preguntas" : "Activar preguntas"}
+              </button>
               <button className="secundario" onClick={() => pausar(!pausada)} disabled={cargando || terminando || cerrada}>{pausada ? "Reanudar" : "Pausar"}</button>
               <button className="primario" onClick={() => setConfirmar(true)} disabled={cargando || terminando}>
                 {terminando ? "Terminando…" : "Terminar clase"}
@@ -186,6 +190,12 @@ export function ClaseEnVivo({ materia, app, cargando, terminando, pausada, cerra
           )}
         </div>
       </div>
+      {preguntas.pendientes > 0 && (
+        <div className="aviso">
+          <span>Tenés {plural(preguntas.pendientes, "pregunta sin responder", "preguntas sin responder")} de esta clase.</span>
+          <button className="enlace-clase" onClick={preguntas.responder}>Responder</button>
+        </div>
+      )}
       {cerrada && (
         <div className="sin-audio" role="alert">
           <b>{app} se cerró</b>

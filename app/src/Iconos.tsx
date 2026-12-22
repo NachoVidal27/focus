@@ -36,9 +36,18 @@ export const IconoImportante = ({ tam = 20, lleno }: Marca) => (
 export const IconoRepasar = ({ tam = 20, lleno }: Marca) => (
   <Icono tam={tam} lleno={lleno}><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /></Icono>
 );
+export const IconoPregunta = ({ tam = 20 }: { tam?: number }) => (
+  <Icono tam={tam}><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01" /></Icono>
+);
 export const IconoPausa = () => (
   <Icono tam={20}><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></Icono>
 );
 export const IconoReanudar = () => <Icono tam={20}><path d="M7 4l13 8-13 8z" /></Icono>;
 export const IconoTerminar = () => <Icono tam={20}><rect x="5" y="5" width="14" height="14" rx="2.5" /></Icono>;
 export const IconoAbrir = () => <Icono><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></Icono>;
+
+// ---------- cuestionario ----------
+export const IconoReloj = () => <Icono tam={16} trazo={2}><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2M9 2h6" /></Icono>;
+export const IconoPulgar = ({ abajo }: { abajo?: boolean }) => (
+  <Icono><g transform={abajo ? "rotate(180 12 12)" : undefined}><path d="M7 10v12" /><path d="M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88z" /></g></Icono>
+);

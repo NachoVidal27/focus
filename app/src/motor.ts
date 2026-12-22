@@ -16,11 +16,14 @@ export type EventoMotor =
   | { evento: "sesion"; clase_id: null }
   | { evento: "sesion"; clase_id: number; estado: "cargando" | "grabando" | "procesando"; app?: string; segundo?: number;
       pausa_s?: number | null; cerrada_s?: number | null; callada?: boolean;
-      termina_en_s?: number | null }
+      termina_en_s?: number | null; preguntas?: boolean }
   | { evento: "fin_por_silencio"; clase_id: number; termina_en_s: number | null }
   | { evento: "progreso"; clase_id: number; porcentaje: number }
   | { evento: "resumen"; clase_id: number; estado: string }
   | { evento: "fechas"; clase_id: number; cantidad: number }
+  | { evento: "cuestionario"; clase_id: number; estado: string }
+  | { evento: "preguntas"; clase_id: number; cantidad: number }
+  | { evento: "preguntas_vivo"; clase_id: number; activas: boolean; mensaje?: string | null }
   | { evento: "clave"; estado: "guardada" | "falta" | "rechazada"; mensaje?: string }
   | { evento: "error"; clase_id?: number; mensaje: string }
   | { evento: "motor_cerrado" };
@@ -34,6 +37,8 @@ export type OrdenMotor =
   | { cmd: "pausar" }
   | { cmd: "reanudar" }
   | { cmd: "resumir"; clase_id: number; express: boolean }
+  | { cmd: "preguntas"; clase_id: number; mas: boolean }
+  | { cmd: "preguntas_vivo"; activas: boolean; cada_min?: number }
   | { cmd: "clave"; valor?: string };
 
 export const enviar = (orden: OrdenMotor) => invoke<void>("motor_enviar", { orden });

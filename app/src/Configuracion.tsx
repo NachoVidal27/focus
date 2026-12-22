@@ -18,8 +18,11 @@ type Props = {
   apps: string[];
   appAudio: string;
   alCambiarApp: (app: string) => void;
+  cadaMin: number;
+  alCambiarCada: (min: number) => void;
 };
 
+export const INTERVALOS = [5, 10, 15, 20];
 const NOMBRE_ACENTO = { azul: "Azul", morado: "Morado", amarillo: "Amarillo" } as const;
 const claves = <T extends object>(o: T) => Object.keys(o) as (keyof T)[];
 
@@ -92,6 +95,15 @@ export function Configuracion(p: Props) {
               </span>
               <select className="campo" value={p.appAudio} onChange={(e) => p.alCambiarApp(e.target.value)}>
                 {p.apps.map((a) => <option key={a} value={a}>{nombreApp(a)}</option>)}
+              </select>
+            </label>
+            <label className="renglon">
+              <span className="fila-texto">
+                <b>Preguntas en vivo</b>
+                <small>Solo si las activás desde la botonera, en cada clase</small>
+              </span>
+              <select className="campo" value={p.cadaMin} onChange={(e) => p.alCambiarCada(Number(e.target.value))}>
+                {INTERVALOS.map((m) => <option key={m} value={m}>Cada {m} min</option>)}
               </select>
             </label>
           </section>

@@ -38,6 +38,30 @@ const diaLargo = (fecha: string) => {
 
 type SemanaProps = { agenda: Agenda; lunes: Date; alto: number; abrirEvento?: (e: Evento) => void; nuevo?: (fecha: string) => void };
 
+type Bloque = { clave: string; inicio: number; fin: number; color: string; titulo: string; detalle?: string; evento?: Evento };
+
+/** Los que se pisan en horario van uno al lado del otro: a cada bloque le toca un carril de los que usa su grupo. */
+function enCarriles(bloques: Bloque[]) {
+  const ubicados: (Bloque & { carril: number; de: number })[] = [];
+  let grupo: typeof ubicados = [];
+  let ocupados: number[] = []; // hasta qué hora está ocupado cada carril del grupo
+  const cerrarGrupo = () => {
+    grupo.forEach((b) => { b.de = ocupados.length; });
+    ubicados.push(...grupo);
+    grupo = [];
+    ocupados = [];
+  };
+  for (const b of [...bloques].sort((x, y) => x.inicio - y.inicio || y.fin - x.fin)) {
+    if (ocupados.every((fin) => fin <= b.inicio)) cerrarGrupo();
+    const libre = ocupados.findIndex((fin) => fin <= b.inicio);
+    const carril = libre === -1 ? ocupados.length : libre;
+    ocupados[carril] = b.fin;
+    grupo.push({ ...b, carril, de: 1 });
+  }
+  cerrarGrupo();
+  return ubicados;
+}
+
 /** Columnas por día, con las clases del horario como bloques y los eventos con hora en su lugar. */
 export function Semana({ agenda, lunes, alto, abrirEvento, nuevo }: SemanaProps) {
   const domingo = sumarDias(lunes, 6);
@@ -50,8 +74,18 @@ export function Semana({ agenda, lunes, alto, abrirEvento, nuevo }: SemanaProps)
   const hasta = Math.max(23, ...finales);
   const porHora = alto / (hasta - desde);
   const hoy = fechaDe(new Date());
-  const ubicar = (inicio: number, fin: number): CSSProperties => ({ top: (inicio - desde) * porHora + 1, height: Math.max(18, (fin - inicio) * porHora - 2) });
+  const altoDe = (b: Bloque) => Math.max(18, (b.fin - b.inicio) * porHora - 2);
   const enHoras = (d: Date) => d.getHours() + d.getMinutes() / 60;
+  const bloquesDe = (fecha: string): Bloque[] => [
+    ...clases.filter((c) => c.fecha === fecha).map((c) => ({
+      clave: `c${c.horario.id}`, inicio: enHoras(c.inicio), fin: enHoras(c.fin), color: c.materia.color,
+      titulo: c.materia.nombre, detalle: `${c.horario.inicio} a ${c.horario.fin}`,
+    })),
+    ...eventos.filter((e) => e.fecha === fecha && e.hora).map((e) => {
+      const inicio = enHoras(aFecha(e.fecha, e.hora!));
+      return { clave: `e${e.id}`, inicio, fin: inicio + 1, color: colorDe(agenda, e.materia_id), titulo: e.titulo, evento: e };
+    }),
+  ];
 
   return (
     <div className="semana">
@@ -84,20 +118,20 @@ export function Semana({ agenda, lunes, alto, abrirEvento, nuevo }: SemanaProps)
           <div key={nombre} className={`columna-dia${fecha === hoy ? " hoy" : ""}${fecha < hoy ? " pasado" : ""}`}
             style={{ height: alto, backgroundSize: `100% ${porHora}px` }}
             onDoubleClick={(ev) => ev.target === ev.currentTarget && nuevo?.(fecha)}>
-            {clases.filter((c) => c.fecha === fecha).map((c) => (
-              <div key={c.horario.id} className="bloque" style={{ ...pintar(c.materia.color), ...ubicar(enHoras(c.inicio), enHoras(c.fin)) }}>
-                <b>{c.materia.nombre}</b>
-                <small>{c.horario.inicio} a {c.horario.fin}</small>
-              </div>
-            ))}
-            {eventos.filter((e) => e.fecha === fecha && e.hora).map((e) => {
-              const h = enHoras(aFecha(e.fecha, e.hora!));
-              return (
-                <button key={e.id} className="bloque chico" style={{ ...pintar(colorDe(agenda, e.materia_id)), ...ubicar(h, h + 1) }}
-                  onClick={() => abrirEvento?.(e)}>
-                  <b>{e.titulo}</b>
-                </button>
-              );
+            {enCarriles(bloquesDe(fecha)).map((b) => {
+              const alto = altoDe(b);
+              const props = {
+                className: alto < 42 ? "bloque chico" : b.de > 1 ? "bloque angosto" : "bloque", // en el angosto no entra la hora
+                title: b.detalle ? `${b.titulo}, ${b.detalle}` : b.titulo,
+                style: {
+                  ...pintar(b.color), top: (b.inicio - desde) * porHora + 1, height: alto,
+                  left: `calc(${(b.carril / b.de) * 100}% + 3px)`, width: `calc(${100 / b.de}% - 6px)`,
+                },
+              };
+              const { evento } = b;
+              return evento
+                ? <button key={b.clave} {...props} onClick={() => abrirEvento?.(evento)}><b>{b.titulo}</b></button>
+                : <div key={b.clave} {...props}><b>{b.titulo}</b>{alto >= 42 && b.de === 1 && <small>{b.detalle}</small>}</div>;
             })}
           </div>
         );

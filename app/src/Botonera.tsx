@@ -1,9 +1,9 @@
-// La píldora flotante de la clase (H8 a H12): marcar, pausar y volver a Focus, siempre encima de Zoom.
+// La píldora flotante de la clase (H8 a H12): marcar, pausar, activar preguntas y volver a Focus, siempre encima de Zoom.
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { escucharEstado, mandarAccion, mandarPosicion, type AccionBotonera, type EstadoBotonera } from "./canalBotonera";
 import { minuto } from "./formato";
-import { IconoAbrir, IconoImportante, IconoPausa, IconoReanudar, IconoRepasar, IconoTerminar } from "./Iconos";
+import { IconoAbrir, IconoImportante, IconoPausa, IconoPregunta, IconoReanudar, IconoRepasar, IconoTerminar } from "./Iconos";
 import "./Botonera.css";
 
 const CERCA_PX = 28; // a esta distancia del mouse, la píldora chica se abre
@@ -14,6 +14,7 @@ export default function Botonera() {
   const [abierta, setAbierta] = useState(true);
   const [cartel, setCartel] = useState<string | null>(null);
   const [aviso, setAviso] = useState<EstadoBotonera["marca"]>(null);
+  const [nota, setNota] = useState<string | null>(null);
   const [confirmar, setConfirmar] = useState(false); // apretó Terminar: falta el sí
   const [, latido] = useState(0);
   const pildora = useRef<HTMLDivElement>(null);
@@ -82,6 +83,20 @@ export default function Botonera() {
     return () => clearTimeout(fin);
   }, [marca?.n]);
 
+  // al activar o apagar las preguntas, lo confirma un momento en el cartel
+  const activas = estado?.preguntas.activas;
+  const antes = useRef(activas);
+  useEffect(() => {
+    if (antes.current === undefined || antes.current === activas) {
+      antes.current = activas;
+      return;
+    }
+    antes.current = activas;
+    setNota(activas ? `Preguntas activadas, cada ${estado?.preguntas.cadaMin} min` : "Preguntas apagadas");
+    const fin = setTimeout(() => setNota(null), 2000);
+    return () => clearTimeout(fin);
+  }, [activas]);
+
   // la confirmación se cancela sola si la píldora se achica o pasan 6 segundos
   useEffect(() => {
     if (!abierta) setConfirmar(false);
@@ -103,7 +118,7 @@ export default function Botonera() {
     : estado.sinAudio ? "Sin audio" : enPausa ? `En pausa ${reloj}` : reloj;
   const texto = aviso
     ? aviso.guardada ? (aviso.tipo === "importante" ? "Marcado como importante" : "Marcado para repasar") : "No se pudo guardar la marca"
-    : cartel;
+    : nota ?? cartel;
 
   const boton = (accion: AccionBotonera, nombre: string, icono: ReactNode, deshabilitado = false) => (
     <button
@@ -131,7 +146,7 @@ export default function Botonera() {
     );
 
   // los avisos importantes la mantienen abierta aunque el mouse esté lejos
-  if (!abierta && !alerta && !aviso)
+  if (!abierta && !alerta && !aviso && !nota)
     return (
       <div className="botonera chica" ref={pildora} data-tauri-drag-region>
         <i className={enPausa ? "punto pausa" : "punto"} />
@@ -152,6 +167,13 @@ export default function Botonera() {
         {boton("importante", "Marcar importante", <IconoImportante lleno={aviso?.guardada && aviso.tipo === "importante"} />, enPausa || cerrada !== null)}
         {boton("repasar", "Marcar para repasar", <IconoRepasar lleno={aviso?.guardada && aviso.tipo === "repasar"} />, enPausa || cerrada !== null)}
         {enPausa ? boton("reanudar", "Reanudar transcripción", <IconoReanudar />, cerrada !== null) : boton("pausar", "Pausar transcripción", <IconoPausa />, cerrada !== null)}
+        {cerrada === null && ( // con la app cerrada no hay de qué preguntar, y el rótulo necesita el lugar
+          <button className={activas ? "accion activa" : "accion"} aria-label="Preguntas en vivo" aria-pressed={activas}
+            onMouseEnter={() => setCartel(activas ? "Apagar preguntas" : "Activar preguntas")} onMouseLeave={() => setCartel(null)}
+            onClick={() => { setCartel(null); mandarAccion("preguntas"); }}>
+            <IconoPregunta />
+          </button>
+        )}
         <button className="accion" aria-label="Terminar clase" onMouseEnter={() => setCartel("Terminar clase")}
           onMouseLeave={() => setCartel(null)} onClick={() => { setCartel(null); setConfirmar(true); }}>
           <IconoTerminar />

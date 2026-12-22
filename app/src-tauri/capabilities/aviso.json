@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "aviso",
+  "description": "El aviso de preguntas nuevas: solo le dice a la ventana principal qué botón se apretó. No toca la base ni el motor.",
+  "windows": ["aviso"],
+  "permissions": ["core:default"]
+}

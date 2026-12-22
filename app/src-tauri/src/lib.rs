@@ -63,6 +63,12 @@ fn migraciones() -> Vec<Migration> {
             sql: include_str!("../../../db/migraciones/0005_idioma.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 6,
+            description: "preguntas, respuestas y votos",
+            sql: include_str!("../../../db/migraciones/0006_preguntas.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

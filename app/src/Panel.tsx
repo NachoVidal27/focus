@@ -1,11 +1,11 @@
 // Panel de inicio (H23): la próxima clase, lo que conviene repasar antes, la semana, la última clase
 // y los próximos eventos. Es la primera pantalla al abrir Focus.
 import { useEffect, useState } from "react";
-import { cuentasDeClase, marcasParaRepasar, type Clase, type FechaDetectada, type TipoMarca } from "./base";
+import { cuentasDeClase, cuestionarioDe, marcasParaRepasar, preguntasPara, type Clase, type FechaDetectada, type TipoMarca } from "./base";
 import { Detectada, Semana, type Agenda, type Borrador } from "./Calendario";
 import { cuandoEs, diasHasta, faltan, fechaDe, lunesDe, proximaClase, sumarDias } from "./fechas";
 import { minuto, nombreApp, plural } from "./formato";
-import { IconoImportante, IconoRepasar } from "./Iconos";
+import { IconoImportante, IconoPregunta, IconoRepasar } from "./Iconos";
 
 type Props = {
   agenda: Agenda;
@@ -18,14 +18,18 @@ type Props = {
   editar: (b: Borrador) => void;
   descartar: (f: FechaDetectada) => void;
   abrirHorarios: () => void;
+  abrirCuestionario: (de: { clase: number } | { materia: string }) => void;
 };
 
 type Repaso = { clase_id: number; tipo: TipoMarca; segundo: number; tema: string | null };
 
-export function Panel({ agenda, clases, appAudio, enClase, nombreDeClase, iniciar, abrirClase, editar, descartar, abrirHorarios }: Props) {
+export function Panel({ agenda, clases, appAudio, enClase, nombreDeClase, iniciar, abrirClase, editar, descartar, abrirHorarios, abrirCuestionario }: Props) {
   const [ahora, setAhora] = useState(new Date());
   const [repaso, setRepaso] = useState<Repaso[]>([]);
   const [ultima, setUltima] = useState<{ temas: number; importantes: number; primero: string | null } | null>(null);
+
+  const [falladas, setFalladas] = useState(0);
+  const [conPreguntas, setConPreguntas] = useState(false);
 
   useEffect(() => {
     const reloj = setInterval(() => setAhora(new Date()), 30_000);
@@ -38,9 +42,11 @@ export function Panel({ agenda, clases, appAudio, enClase, nombreDeClase, inicia
 
   useEffect(() => {
     if (proxima) marcasParaRepasar(proxima.materia.nombre).then((r) => setRepaso(r.slice(0, 3))).catch(() => setRepaso([]));
+    if (proxima) preguntasPara({ materia: proxima.materia.nombre }).then((ps) => setFalladas(ps.filter((p) => p.repasar).length)).catch(() => setFalladas(0));
   }, [proxima?.materia.nombre]);
   useEffect(() => {
     if (ultimaClase) cuentasDeClase(ultimaClase.id).then(setUltima).catch(() => setUltima(null));
+    if (ultimaClase) cuestionarioDe(ultimaClase.id).then((c) => setConPreguntas(c.total > 0)).catch(() => setConPreguntas(false));
   }, [ultimaClase?.id]);
 
   const hoy = fechaDe(ahora);
@@ -84,7 +90,13 @@ export function Panel({ agenda, clases, appAudio, enClase, nombreDeClase, inicia
           <i className="divisor" />
           <div className="para-repasar">
             <div className="etiqueta">Para repasar antes de entrar</div>
-            {repaso.length === 0 && <p className="ayuda">No marcaste nada en la última clase de {proxima.materia.nombre}.</p>}
+            {repaso.length === 0 && falladas === 0 && <p className="ayuda">No marcaste nada en la última clase de {proxima.materia.nombre}.</p>}
+            {falladas > 0 && (
+              <button className="repaso" onClick={() => abrirCuestionario({ materia: proxima.materia.nombre })}>
+                <IconoPregunta tam={18} />
+                <span><b>{plural(falladas, "pregunta fallada", "preguntas falladas")}</b><small>Responderlas de nuevo</small></span>
+              </button>
+            )}
             {repaso.map((r) => (
               <button key={r.segundo} className={`repaso ${r.tipo}`} onClick={() => abrirClase(r.clase_id)}>
                 {r.tipo === "importante" ? <IconoImportante tam={18} /> : <IconoRepasar tam={18} />}
@@ -116,14 +128,15 @@ export function Panel({ agenda, clases, appAudio, enClase, nombreDeClase, inicia
       )}
 
       <div className="panel-abajo">
-        <div className="panel-izquierda">
-          <section className="tarjeta">
-            <div className="titulo-tarjeta">
-              <h2>Esta semana</h2>
-              <span className="ayuda">{lunes.getDate()} al {sumarDias(lunes, 6).getDate()} de {sumarDias(lunes, 6).toLocaleDateString("es-UY", { month: "long" })}</span>
-            </div>
-            <Semana agenda={agenda} lunes={lunes} alto={150} abrirEvento={(e) => editar({ ...e })} />
-          </section>
+        <section className="tarjeta esta-semana">
+          <div className="titulo-tarjeta">
+            <h2>Esta semana</h2>
+            <span className="ayuda">{lunes.getDate()} al {sumarDias(lunes, 6).getDate()} de {sumarDias(lunes, 6).toLocaleDateString("es-UY", { month: "long" })}</span>
+          </div>
+          <Semana agenda={agenda} lunes={lunes} alto={290} abrirEvento={(e) => editar({ ...e })} />
+        </section>
+
+        <div className="panel-derecha">
           {ultimaClase && (
             <section className="tarjeta ultima">
               <div className="fila-texto">
@@ -132,39 +145,41 @@ export function Panel({ agenda, clases, appAudio, enClase, nombreDeClase, inicia
                 <b>{ultima?.primero ?? nombreDeClase(ultimaClase.id)}</b>
                 <small>{ultima ? `${plural(ultima.temas, "tema", "temas")} · ${plural(ultima.importantes, "importante", "importantes")}` : " "}</small>
               </div>
-              <button className="secundario" onClick={() => abrirClase(ultimaClase.id)}>Abrir resumen</button>
+              <div className="botones">
+                {conPreguntas && <button className="secundario" onClick={() => abrirCuestionario({ clase: ultimaClase.id })}>Tomar cuestionario</button>}
+                <button className="secundario" onClick={() => abrirClase(ultimaClase.id)}>Abrir resumen</button>
+              </div>
             </section>
           )}
+          <section className="tarjeta proximos">
+            <h2>Próximos eventos</h2>
+            {proximos.length === 0 && <p className="ayuda">Nada cargado por ahora.</p>}
+            {proximos.map((p) => {
+              const dias = diasHasta(p.fecha, ahora);
+              return (
+                <button key={p.clave} className="evento-proximo" disabled={!("evento" in p)} onClick={() => "evento" in p && p.evento && editar({ ...p.evento })}>
+                  <div className="cuantos">
+                    <b>{dias === 0 ? "Hoy" : dias}</b>
+                    <small>{dias === 0 ? (p.hora ?? "") : dias === 1 ? "día" : "días"}</small>
+                  </div>
+                  <span>
+                    <b>{p.titulo}</b>
+                    <small><i className="punto" style={{ background: p.materia?.color ?? "var(--neutro)" }} />{p.materia?.nombre ?? "Sin materia"}</small>
+                  </span>
+                </button>
+              );
+            })}
+            {pendiente && (
+              <Detectada fecha={pendiente} de={nombreDeClase(pendiente.clase_id)}
+                agregar={() => editar({
+                  materia_id: agenda.materias.find((m) => m.nombre === pendiente.materia)?.id ?? null,
+                  tipo: pendiente.tipo, titulo: pendiente.titulo, fecha: pendiente.fecha, hora: pendiente.hora, detectada_id: pendiente.id,
+                })}
+                descartar={() => descartar(pendiente)} />
+            )}
+            {agenda.pendientes.length > 1 && <p className="ayuda">Y {plural(agenda.pendientes.length - 1, "fecha más", "fechas más")} en el calendario.</p>}
+          </section>
         </div>
-
-        <section className="tarjeta proximos">
-          <h2>Próximos eventos</h2>
-          {proximos.length === 0 && <p className="ayuda">Nada cargado por ahora.</p>}
-          {proximos.map((p) => {
-            const dias = diasHasta(p.fecha, ahora);
-            return (
-              <button key={p.clave} className="evento-proximo" disabled={!("evento" in p)} onClick={() => "evento" in p && p.evento && editar({ ...p.evento })}>
-                <div className="cuantos">
-                  <b>{dias === 0 ? "Hoy" : dias}</b>
-                  <small>{dias === 0 ? (p.hora ?? "") : dias === 1 ? "día" : "días"}</small>
-                </div>
-                <span>
-                  <b>{p.titulo}</b>
-                  <small><i className="punto" style={{ background: p.materia?.color ?? "var(--neutro)" }} />{p.materia?.nombre ?? "Sin materia"}</small>
-                </span>
-              </button>
-            );
-          })}
-          {pendiente && (
-            <Detectada fecha={pendiente} de={nombreDeClase(pendiente.clase_id)}
-              agregar={() => editar({
-                materia_id: agenda.materias.find((m) => m.nombre === pendiente.materia)?.id ?? null,
-                tipo: pendiente.tipo, titulo: pendiente.titulo, fecha: pendiente.fecha, hora: pendiente.hora, detectada_id: pendiente.id,
-              })}
-              descartar={() => descartar(pendiente)} />
-          )}
-          {agenda.pendientes.length > 1 && <p className="ayuda">Y {plural(agenda.pendientes.length - 1, "fecha más", "fechas más")} en el calendario.</p>}
-        </section>
       </div>
     </>
   );

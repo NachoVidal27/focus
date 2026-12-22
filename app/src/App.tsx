@@ -9,10 +9,11 @@ import "./App.css";
 import { ACENTOS, cambiarApariencia, type Apariencia } from "./apariencia";
 import { BarraVentana } from "./BarraVentana";
 import {
-  avisarUnaVez, borrarClase, borrarEvento, crearClase, descartarFecha, fechasPendientes, gastoDelMes, guardarAjuste, guardarEvento, guardarMarca,
-  leerAjustes, listarClases, listarEventos, listarHorarios, listarMaterias, marcasDe, numeroDe, pausasDe, resumenDe, segmentos,
-  terminarClase, type Clase, type FechaDetectada, type Gasto, type Idioma,
+  avisarUnaVez, borrarClase, borrarEvento, crearClase, cuestionarioDe, descartarFecha, fechasPendientes, gastoDelMes, guardarAjuste, guardarEvento, guardarMarca,
+  leerAjustes, listarClases, listarEventos, listarHorarios, listarMaterias, marcasDe, numeroDe, pausasDe, preguntasPara, resumenDe, segmentos,
+  terminarClase, type Alcance, type Clase, type FechaDetectada, type Gasto, type Idioma, type Pregunta,
 } from "./base";
+import { abrirAviso, cerrarAviso, escucharAviso, type AccionAviso } from "./canalAviso";
 import { Calendario, FormEvento, type Agenda, type Borrador } from "./Calendario";
 import { diasHasta, fechaDe, leerDias, recordatoriosDeAhora } from "./fechas";
 import { MateriasYHorarios, Recordatorios } from "./Materias";
@@ -22,6 +23,7 @@ import {
 } from "./canalBotonera";
 import { ListaClases, VistaClase, VistaTema, type Abierta } from "./Biblioteca";
 import { Configuracion, type EstadoClave } from "./Configuracion";
+import { Estudio, Simulacro } from "./Cuestionario";
 import { dolares, nombreApp } from "./formato";
 import { IconoBiblioteca, IconoCalendario, IconoCerrar, IconoConfiguracion, IconoPanel } from "./Iconos";
 import { IniciarClase, opcionesDeApp } from "./IniciarClase";
@@ -36,6 +38,8 @@ type Vista =
   | { tipo: "clase"; id: number }
   | { tipo: "tema"; id: number; indice: number }
   | { tipo: "transcripcion"; id: number }
+  | { tipo: "estudio"; alcance: Alcance; ronda: number; volver: Vista }
+  | { tipo: "simulacro"; alcance: Alcance; volver: Vista }
   | { tipo: "iniciar" }
   | { tipo: "vivo" }
   | { tipo: "configuracion" };
@@ -63,6 +67,10 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   const [pausadaDesde, setPausadaDesde] = useState<number | null>(null);
   const [terminaA, setTerminaA] = useState<number | null>(null); // la clase termina sola por silencio a esta hora
   const [cerradaDesde, setCerradaDesde] = useState<number | null>(null); // la app de la clase se cerró
+  const [preguntasVivo, setPreguntasVivo] = useState(false); // apagadas al empezar cada clase (H13)
+  const [sinResponder, setSinResponder] = useState(0);
+  const [salirA, setSalirA] = useState<Vista | null>(null); // quiso salir en la mitad de un simulacro
+  const rindiendo = useRef(false);
   const [marca, setMarca] = useState<EstadoBotonera["marca"]>(null);
   const [progreso, setProgreso] = useState<{ id: number; porcentaje: number } | null>(null);
   const [apps, setApps] = useState<AppConAudio[]>([]);
@@ -83,6 +91,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   const posicionBotonera = useRef<string | null>(null);
   const estadoBotonera: EstadoBotonera = {
     acento: ACENTOS[apariencia.acento], desde, pausadaDesde, sinAudio: silencio, marca, terminaA,
+    preguntas: { activas: preguntasVivo, cadaMin: Number(ajustes.preguntas_cada ?? 15) },
     cerrada: cerradaDesde !== null && enCurso ? { app: nombreApp(enCurso.app), desde: cerradaDesde } : null,
   };
   const botoneraActual = useRef(estadoBotonera);
@@ -128,7 +137,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
       const clase = lista.find((c) => c.id === idDe(vistaActual.current));
       if (!clase) return;
       const datos = { clase, segmentos: await segmentos(clase.id), marcas: await marcasDe(clase.id), pausas: await pausasDe(clase.id),
-        ...(await resumenDe(clase.id)) };
+        ...(await resumenDe(clase.id)),
+        cuestionario: await cuestionarioDe(clase.id) };
       if (idDe(vistaActual.current) === clase.id) setAbierta(datos); // por si mientras tanto se abrió otra
     } catch (e) {
       mostrarError(e);
@@ -165,7 +175,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
 
   useEffect(() => {
     if (fase === "grabando") mandarEstado(botoneraActual.current).catch(mostrarError);
-  }, [fase, apariencia.acento, desde, pausadaDesde, silencio, cerradaDesde, terminaA, marca]);
+  }, [fase, apariencia.acento, desde, pausadaDesde, silencio, cerradaDesde, terminaA, marca, preguntasVivo, ajustes.preguntas_cada]);
 
   async function traerVentana() {
     const ventana = getCurrentWindow();
@@ -175,7 +185,32 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   }
 
   /** Terminó la grabación, bien o mal: vuelve la ventana y se va la botonera. */
-  const guardarBotonera = () => traerVentana().then(cerrarBotonera).catch(mostrarError);
+  const guardarBotonera = () => {
+    setPreguntasVivo(false);
+    traerVentana().then(cerrarBotonera).then(cerrarAviso).catch(mostrarError);
+  };
+
+  const cambiarPreguntas = () =>
+    enviar({ cmd: "preguntas_vivo", activas: !botoneraActual.current.preguntas.activas, cada_min: botoneraActual.current.preguntas.cadaMin })
+      .catch(mostrarError);
+
+  async function contarSinResponder(claseId: number) {
+    const n = (await preguntasPara({ vivo: claseId })).length;
+    if (cursoActual.current?.id === claseId) setSinResponder(n);
+    return n;
+  }
+
+  const responderEnVivo = () => {
+    const clase = cursoActual.current;
+    if (clase) setVista({ tipo: "estudio", alcance: { vivo: clase.id }, ronda: Date.now(), volver: { tipo: "vivo" } });
+  };
+
+  function alAviso(accion: AccionAviso) {
+    cerrarAviso().catch(mostrarError);
+    if (accion === "cerrar") return;
+    responderEnVivo();
+    traerVentana().catch(mostrarError);
+  }
 
   async function marcar(tipo: "importante" | "repasar") {
     const clase = cursoActual.current;
@@ -197,7 +232,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     else if (accion === "abrir") {
       setVista({ tipo: "vivo" });
       traerVentana().catch(mostrarError);
-    } else if (accion === "terminar") terminar(); // la botonera ya pidió confirmación
+    } else if (accion === "preguntas") cambiarPreguntas();
+    else if (accion === "terminar") terminar(); // la botonera ya pidió confirmación
     else marcar(accion);
   }
 
@@ -226,6 +262,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     setCerradaDesde(e.cerrada_s == null ? null : inicio + e.cerrada_s * 1000);
     setSilencio(!!e.callada);
     setTerminaA(e.termina_en_s == null ? null : Date.now() + e.termina_en_s * 1000);
+    setPreguntasVivo(!!e.preguntas);
+    contarSinResponder(id).catch(mostrarError);
     setLineas((await segmentos(id)).map(({ inicio_s, texto }) => ({ inicio_s, texto })));
     await abrirBotonera(posicionBotonera.current);
   }
@@ -298,6 +336,25 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           refrescarGasto();
           refrescar();
           break;
+        case "cuestionario":
+          refrescarGasto();
+          refrescar();
+          break;
+        case "preguntas":
+          refrescarGasto();
+          contarSinResponder(e.clase_id).then((n) => {
+            if (botoneraActual.current.preguntas.activas) return abrirAviso(n, botoneraActual.current.acento); // si no, la clase ya terminó
+          }).catch(mostrarError);
+          break;
+        case "preguntas_vivo":
+          if (e.clase_id !== cursoActual.current?.id) break;
+          setPreguntasVivo(e.activas);
+          if (e.mensaje) {
+            setError(`Preguntas en vivo apagadas. ${e.mensaje}`);
+            const cuerpo = e.mensaje; // la ventana está minimizada: se avisa también por Windows
+            isPermissionGranted().then((si) => { if (si) sendNotification({ title: "Preguntas en vivo apagadas", body: cuerpo }); }).catch(() => {});
+          }
+          break;
         case "fechas":
           refrescarAgenda();
           avisar({ clave: `fechas:${e.clase_id}`, titulo: e.cantidad === 1 ? "Se dijo una fecha en clase" : `Se dijeron ${e.cantidad} fechas en clase`,
@@ -331,6 +388,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     const escuchas = [
       escucharMotor(alRecibir),
       escucharAccion(alApretar),
+      escucharAviso(alAviso),
       escucharPosicion((p) => {
         posicionBotonera.current = p;
         guardarAjuste("botonera", p).catch(mostrarError);
@@ -357,6 +415,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     setCerradaDesde(null);
     setTerminaA(null);
     setMarca(null);
+    setPreguntasVivo(false);
+    setSinResponder(0);
     setUltimaMateria(materia);
     try {
       const id = await crearClase(materia, app, idioma);
@@ -383,6 +443,23 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
       setTerminando(false);
       mostrarError(e);
     }
+  }
+
+  /** Cambia de pantalla, salvo en la mitad de un simulacro: ahí primero pregunta. */
+  const ir = (v: Vista) => (rindiendo.current ? setSalirA(v) : setVista(v));
+
+  const verEnClase = (p: Pregunta) =>
+    ir(p.tema_id === null ? { tipo: "transcripcion", id: p.clase_id } : { tipo: "tema", id: p.clase_id, indice: p.indice });
+
+  const abrirCuestionario = (alcance: Alcance) => setVista({ tipo: "estudio", alcance, ronda: 0, volver: vista });
+
+  /** Al terminar las de la clase en curso, la ventana se vuelve a minimizar y queda Zoom a la vista. */
+  function salirDeEstudio(v: Extract<Vista, { tipo: "estudio" }>) {
+    if (!("vivo" in v.alcance)) return setVista(v.volver);
+    if (!cursoActual.current) return setVista({ tipo: "clase", id: v.alcance.vivo }); // la clase terminó mientras respondía
+    contarSinResponder(v.alcance.vivo).catch(mostrarError);
+    setVista({ tipo: "vivo" });
+    if (fase === "grabando") getCurrentWindow().minimize().catch(mostrarError);
   }
 
   const materias = agenda.materias;
@@ -413,8 +490,12 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   const abrirHorarios = () => setVista({ tipo: "configuracion" });
   const abiertaVista = abierta && abierta.clase.id === claseVista ? abierta : null;
   const numero = abiertaVista ? numeroDe(abiertaVista.clase, clases) : 0;
-  const materiaVista = vista.tipo === "lista" ? vista.materia : (abiertaVista?.clase.materia ?? null);
-  const enBiblioteca = vista.tipo === "lista" || claseVista !== null;
+  const alcance = vista.tipo === "estudio" || vista.tipo === "simulacro" ? vista.alcance : null;
+  const claseAlcance = alcance === null || "materia" in alcance ? null : "vivo" in alcance ? alcance.vivo : alcance.clase;
+  const claseDelAlcance = clases.find((c) => c.id === claseAlcance);
+  const materiaAlcance = alcance === null ? null : "materia" in alcance ? alcance.materia : (claseDelAlcance?.materia ?? "");
+  const materiaVista = vista.tipo === "lista" ? vista.materia : (materiaAlcance ?? abiertaVista?.clase.materia ?? null);
+  const enBiblioteca = vista.tipo === "lista" || claseVista !== null || alcance !== null;
   const enVivo = fase === "cargando" || fase === "grabando";
   const usado = gasto ? gasto.gastado + gasto.reservado : 0;
 
@@ -424,19 +505,19 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
       <div className="cuerpo">
         <nav className="menu" aria-label="Menú principal">
           {enVivo && (
-            <Item activo={vista.tipo === "vivo"} abrir={() => setVista({ tipo: "vivo" })}><i className="punto-grabando" />Clase en curso</Item>
+            <Item activo={vista.tipo === "vivo"} abrir={() => ir({ tipo: "vivo" })}><i className="punto-grabando" />Clase en curso</Item>
           )}
-          <Item activo={vista.tipo === "panel"} abrir={() => setVista(PANEL)}><IconoPanel />Panel</Item>
-          <Item activo={enBiblioteca && materiaVista === null} abrir={() => setVista(BIBLIOTECA)}><IconoBiblioteca />Biblioteca</Item>
-          <Item activo={vista.tipo === "calendario"} abrir={() => setVista({ tipo: "calendario" })}><IconoCalendario />Calendario</Item>
+          <Item activo={vista.tipo === "panel"} abrir={() => ir(PANEL)}><IconoPanel />Panel</Item>
+          <Item activo={enBiblioteca && materiaVista === null} abrir={() => ir(BIBLIOTECA)}><IconoBiblioteca />Biblioteca</Item>
+          <Item activo={vista.tipo === "calendario"} abrir={() => ir({ tipo: "calendario" })}><IconoCalendario />Calendario</Item>
           {materias.length > 0 && <div className="etiqueta">Materias</div>}
           {materias.map((m) => (
-            <Item key={m.nombre} suave activo={enBiblioteca && materiaVista === m.nombre} abrir={() => setVista({ tipo: "lista", materia: m.nombre })}>
+            <Item key={m.nombre} suave activo={enBiblioteca && materiaVista === m.nombre} abrir={() => ir({ tipo: "lista", materia: m.nombre })}>
               <i className="cuadrado" style={{ background: m.color }} /><span>{m.nombre}</span>
             </Item>
           ))}
           <div className="empuje" />
-          <Item activo={vista.tipo === "configuracion"} abrir={() => setVista({ tipo: "configuracion" })}><IconoConfiguracion />Configuración</Item>
+          <Item activo={vista.tipo === "configuracion"} abrir={() => ir({ tipo: "configuracion" })}><IconoConfiguracion />Configuración</Item>
         </nav>
 
         <main key={JSON.stringify(vista)}>
@@ -449,8 +530,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           {gasto && usado >= gasto.tope * 0.8 && vista.tipo !== "configuracion" && (
             <div className="aviso">
               <span>
-                Ya usaste {dolares(usado)} de los {dolares(gasto.tope)} de Claude de este mes. Al llegar al tope, los resúmenes se
-                pausan hasta que lo amplíes en Configuración.
+                Ya usaste {dolares(usado)} de los {dolares(gasto.tope)} de Claude de este mes. Al llegar al tope, los resúmenes y las
+                preguntas se pausan hasta que lo amplíes en Configuración.
               </span>
             </div>
           )}
@@ -458,7 +539,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           {vista.tipo === "panel" && (
             <Panel agenda={agenda} clases={clases} appAudio={appAudio} enClase={enVivo || fase === "procesando"} nombreDeClase={nombreDeClase}
               iniciar={iniciarDesde} abrirClase={(id) => setVista({ tipo: "clase", id })} editar={setBorrador} descartar={descartar}
-              abrirHorarios={abrirHorarios} />
+              abrirHorarios={abrirHorarios} abrirCuestionario={abrirCuestionario} />
           )}
           {vista.tipo === "calendario" && (
             <Calendario agenda={agenda} nombreDeClase={nombreDeClase} diasAviso={diasAviso} editar={setBorrador} descartar={descartar}
@@ -480,11 +561,27 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
               abrirTema={(indice) => setVista({ tipo: "tema", id: vista.id, indice })}
               abrirTranscripcion={() => setVista({ tipo: "transcripcion", id: vista.id })}
               abrirConfiguracion={() => setVista({ tipo: "configuracion" })}
+              abrirCuestionario={() => abrirCuestionario({ clase: vista.id })}
+              pedirPreguntas={(mas) => enviar({ cmd: "preguntas", clase_id: vista.id, mas }).catch(mostrarError)}
             />
           )}
           {vista.tipo === "tema" && abiertaVista && (
             <VistaTema abierta={abiertaVista} numero={numero} indice={vista.indice}
-              volver={() => setVista({ tipo: "clase", id: vista.id })} abrirTema={(indice) => setVista({ ...vista, indice })} />
+              volver={() => setVista({ tipo: "clase", id: vista.id })} abrirTema={(indice) => setVista({ ...vista, indice })}
+              abrirCuestionario={(tema) => abrirCuestionario({ clase: vista.id, tema })} />
+          )}
+          {vista.tipo === "estudio" && (
+            <Estudio alcance={vista.alcance} enClase={"vivo" in vista.alcance}
+              titulo={`${"vivo" in vista.alcance ? "Preguntas de la clase" : "Cuestionario de estudio"} · ${materiaAlcance || "Sin materia"}${claseDelAlcance ? ` · Clase ${numeroDe(claseDelAlcance, clases)}` : ""}`}
+              volver={() => salirDeEstudio(vista)} otraRonda={() => setVista({ ...vista, ronda: vista.ronda + 1 })}
+              irASimulacro={() => setVista({ tipo: "simulacro", alcance: vista.alcance, volver: vista.volver })}
+              verEnClase={verEnClase} error={mostrarError} />
+          )}
+          {vista.tipo === "simulacro" && (
+            <Simulacro materias={[...new Set([...materias.map((m) => m.nombre), materiaAlcance ?? ""])].filter((m) => m || !materiaAlcance)}
+              materiaInicial={materiaAlcance ?? ""} claseInicial={claseAlcance} temaInicial={("tema" in vista.alcance && vista.alcance.tema) || null}
+              volver={() => ir(vista.volver)} irAEstudio={() => setVista({ tipo: "estudio", alcance: vista.alcance, ronda: 0, volver: vista.volver })}
+              alRendir={(si) => { rindiendo.current = si; }} verEnClase={verEnClase} error={mostrarError} />
           )}
           {vista.tipo === "transcripcion" && abiertaVista && (
             <VistaTranscripcion abierta={abiertaVista} numero={numero} volver={() => setVista({ tipo: "clase", id: vista.id })} />
@@ -504,7 +601,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
             <ClaseEnVivo materia={enCurso.materia} app={nombreApp(enCurso.app)} cargando={fase === "cargando"} terminando={terminando} pausada={pausadaDesde !== null}
               cerrada={cerradaDesde !== null} terminaA={terminaA} silencio={silencio} lineas={lineas} terminar={terminar}
               pausar={(si) => enviar({ cmd: si ? "pausar" : "reanudar" }).catch(mostrarError)}
-              seguir={() => enviar({ cmd: "seguir" }).catch(mostrarError)} />
+              seguir={() => enviar({ cmd: "seguir" }).catch(mostrarError)}
+              preguntas={{ activas: preguntasVivo, pendientes: sinResponder, cambiar: cambiarPreguntas, responder: responderEnVivo }} />
           )}
           {vista.tipo === "configuracion" && gasto && (
             <Configuracion
@@ -517,6 +615,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
               apps={opcionesDeApp(apps, appAudio)}
               appAudio={appAudio}
               alCambiarApp={(app) => { setAppAudio(app); guardarAjuste("app_audio", app).catch(mostrarError); }}
+              cadaMin={estadoBotonera.preguntas.cadaMin}
+              alCambiarCada={(min) => guardarAjuste("preguntas_cada", String(min)).then(refrescarAjustes).catch(mostrarError)}
             />
           )}
           {vista.tipo === "configuracion" && (
@@ -532,6 +632,19 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           )}
         </main>
       </div>
+
+      {salirA && (
+        <div className="velo">
+          <section className="tarjeta dialogo" role="alertdialog" aria-labelledby="salir-simulacro">
+            <h2 id="salir-simulacro">¿Salir del simulacro?</h2>
+            <p className="ayuda">Lo que respondiste no se guarda ni se corrige.</p>
+            <div className="pie">
+              <button className="secundario" onClick={() => { rindiendo.current = false; setVista(salirA); setSalirA(null); }}>Salir igual</button>
+              <button className="primario" autoFocus onClick={() => setSalirA(null)}>Seguir con el simulacro</button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {borrador && (
         <FormEvento agenda={agenda} borrador={borrador} guardar={guardar} cerrar={() => setBorrador(null)}
