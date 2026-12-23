@@ -4,10 +4,13 @@
   las fechas que se dijeron (entregas, parciales...) para sugerirlas en el calendario.
 - Paso 2, Sonnet: lee solo las líneas de un tema y escribe sus puntos clave.
 - Preguntas, Haiku: las escribe leyendo un tramo de la clase, y revisa las que salieron en vivo.
+- Chat, Haiku: responde con los fragmentos que encontró la búsqueda y cita de dónde sacó cada cosa. Al
+  cerrar la conversación, anota lo que se aprendió.
 
-Todos devuelven JSON con una forma fija ("salida estructurada"): la API garantiza que respeta el
-esquema, así no hay que interpretar texto libre. En lugar de minutos les pedimos números de línea,
-que son fáciles de verificar; el minuto exacto lo ponemos nosotros.
+Todos devuelven JSON con una forma fija ("salida estructurada"), menos la respuesta del chat, que es
+texto con citas. La API garantiza que respeta el esquema, así no hay que interpretar texto libre. En
+lugar de minutos les pedimos números de línea, que son fáciles de verificar; el minuto exacto lo
+ponemos nosotros.
 """
 import json
 import random
@@ -69,7 +72,9 @@ def costo(modelo, entrada, salida, lote=False):
 
 def estimar(pedido, lote=False):
     """Costo aproximado ANTES de enviar, tirando a alto: ~3 letras por token y 4.000 de respuesta."""
-    letras = len(pedido["system"]) + len(pedido["messages"][0]["content"])
+    letras = len(pedido["system"]) + sum(
+        len(m["content"] if isinstance(m["content"], str) else json.dumps(m["content"], ensure_ascii=False))
+        for m in pedido["messages"])
     return costo(pedido["model"], letras // 3, 4000, lote)
 
 
@@ -153,6 +158,30 @@ Cuando corrijas una pregunta:
 {_REGLAS_PREGUNTA}"""
 
 
+SISTEMA_CHAT = """Sos el chat de estudio de una materia universitaria. Respondés las dudas de un estudiante usando solo lo que se dijo en sus clases.
+
+Con cada pregunta recibís el índice de las clases y los fragmentos de la transcripción que encontró un buscador. Los fragmentos son automáticos: pueden tener palabras mal reconocidas, y alguno puede no tener que ver con la pregunta. Corregí los términos cuando el contexto lo deje claro e ignorá lo que no sirva.
+
+- Usá solo esos fragmentos y el índice. No agregues conocimientos, ejemplos ni fórmulas propias, aunque sepas la respuesta.
+- Si la respuesta no está, decilo en una frase ("No encontré eso en tus clases") y, si hay algo cercano que sí se dio, nombralo. No la completes por tu cuenta.
+- Si está solo en parte, respondé esa parte y decí qué falta.
+- El índice sirve para saber qué se dio y cuándo; para explicar un tema, usá los fragmentos.
+- Si dos clases dicen cosas distintas, contá las dos y de qué clase es cada una.
+- El estudiante no ve los fragmentos ni sabe que existen: no los nombres, ni al índice ni al buscador. Tampoco supongas qué se dijo antes o después de ellos; si falta algo, decí que no lo encontraste en sus clases.
+
+Empezá por la respuesta, sin saludar ni repetir la pregunta. Sé breve: hasta unas 120 palabras, salvo que pidan más detalle. Escribí en español rioplatense, claro y directo. Podés usar **negrita** para los conceptos clave y listas con guiones; nada de títulos, tablas ni LaTeX. No escribas los minutos ni los números de clase como referencia: la app los muestra aparte."""
+
+SISTEMA_APRENDIDO = """Un estudiante conversó con el chat de estudio de su materia. La conversación se va a borrar: anotá lo que aprendió, para que lo repase antes del parcial.
+
+- titulo: de qué se trató, en pocas palabras ("Camino crítico y holguras").
+- puntos: las ideas que le quedaron aclaradas, de 1 a 5. En cada una:
+  - texto: la idea completa en una o dos frases, entendible sin haber leído la conversación.
+  - fuente: el número entre corchetes de la fuente que la respalda, o -1 si ninguna.
+
+Usá solo lo que respondió el chat, sin agregar nada. No cuentes la conversación ("preguntó por..."): escribí las ideas. Lo que el chat dijo que no encontró no se anota. Si no quedó ninguna idea de estudio, devolvé puntos vacío. Escribí en español rioplatense, claro y directo."""
+ESQUEMA_APRENDIDO = _objeto(titulo=_TEXTO, puntos={"type": "array", "items": _objeto(texto=_TEXTO, fuente=_ENTERO)})
+
+
 def numerar(segmentos):
     """[(segundo, texto)] -> '[0] texto', una por línea"""
     return "\n".join(f"[{i}] {texto}" for i, (_, texto) in enumerate(segmentos))
@@ -208,6 +237,31 @@ def pedido_revision(materia, segmentos, preguntas):
                    f"<transcripcion>\n{numerar(segmentos)}\n</transcripcion>", ESQUEMA_REVISION)
 
 
+def _fuente(titulo, bloques):
+    """Un resultado de búsqueda citable. Claude cita bloques enteros: cada frase va en el suyo."""
+    return {"type": "search_result", "source": titulo, "title": titulo, "citations": {"enabled": True},
+            "content": [{"type": "text", "text": b} for b in bloques]}
+
+
+def pedido_chat(materia, fuentes, historia, pregunta):
+    """fuentes: [(titulo, [texto])]. historia: [(rol, texto)], sin los fragmentos que usó cada respuesta."""
+    contenido = [_fuente(titulo, bloques) for titulo, bloques in fuentes]
+    contenido.append({"type": "text", "text": f"Materia: {materia or 'sin especificar'}\n\n{pregunta}"})
+    return {"model": HAIKU, "max_tokens": MAX_SALIDA, "system": SISTEMA_CHAT,
+            "messages": [*({"role": rol, "content": texto} for rol, texto in historia),
+                         {"role": "user", "content": contenido}],
+            "output_config": {"effort": "low"}}  # que conteste rápido: la búsqueda ya hizo la parte difícil
+
+
+def pedido_aprendido(materia, mensajes, fuentes):
+    """mensajes: [(rol, texto)]. fuentes: los rótulos de lo que se citó, en orden."""
+    charla = "\n\n".join(f"{'Estudiante' if rol == 'user' else 'Chat'}: {texto}" for rol, texto in mensajes)
+    return _pedido(HAIKU, SISTEMA_APRENDIDO,
+                   f"Materia: {materia or 'sin especificar'}\n\n<fuentes>\n"
+                   + "\n".join(f"[{i}] {f}" for i, f in enumerate(fuentes))
+                   + f"\n</fuentes>\n\n<conversacion>\n{charla}\n</conversacion>", ESQUEMA_APRENDIDO)
+
+
 # ---------- respuestas ----------
 
 class RespuestaInvalida(Exception):
@@ -225,6 +279,19 @@ def leer_json(mensaje):
     if mensaje.stop_reason == "max_tokens":
         raise RespuestaInvalida("La respuesta de Claude quedó cortada por ser demasiado larga.")
     return json.loads(next(b.text for b in mensaje.content if b.type == "text"))
+
+
+def leer_chat(mensaje):
+    """-> (texto, [(fuente, bloque)]): lo que citó, en orden y sin repetir."""
+    if mensaje.stop_reason == "refusal":
+        raise RespuestaInvalida("Claude no quiso responder esta pregunta.")
+    bloques = [b for b in mensaje.content if b.type == "text"]
+    texto = "".join(b.text for b in bloques).strip()
+    if not texto:
+        raise RespuestaInvalida("Claude no llegó a escribir la respuesta. Probá de nuevo.")
+    return texto, list(dict.fromkeys(
+        (c.search_result_index, c.start_block_index)
+        for b in bloques for c in b.citations or [] if c.type == "search_result_location"))
 
 
 def leer_temas(mensaje, segmentos):

@@ -12,7 +12,7 @@ import {
   avisarUnaVez, borrarClase, borrarEvento, crearClase, cuestionarioDe, descartarFecha, fechasPendientes, gastoDelMes, guardarAjuste, guardarEvento, guardarMarca,
   guardarRespuestasTelegram,
   leerAjustes, listarClases, listarEventos, listarHorarios, listarMaterias, marcasDe, numeroDe, pausasDe, preguntasPara, resumenDe, segmentos,
-  terminarClase, type Alcance, type Clase, type FechaDetectada, type Gasto, type Idioma, type Pregunta,
+  terminarClase, type Alcance, type Cita, type Clase, type FechaDetectada, type Gasto, type Idioma, type Pregunta,
 } from "./base";
 import { abrirAviso, cerrarAviso, escucharAviso, type AccionAviso } from "./canalAviso";
 import { Calendario, FormEvento, type Agenda, type Borrador } from "./Calendario";
@@ -22,6 +22,7 @@ import { Panel } from "./Panel";
 import {
   abrirBotonera, cerrarBotonera, escucharAccion, escucharPosicion, mandarEstado, type AccionBotonera, type EstadoBotonera,
 } from "./canalBotonera";
+import { Chat } from "./Chat";
 import { ListaClases, VistaClase, VistaTema, type Abierta } from "./Biblioteca";
 import { Configuracion, type EstadoClave } from "./Configuracion";
 import { Estudio, Simulacro } from "./Cuestionario";
@@ -39,7 +40,7 @@ type Vista =
   | { tipo: "lista"; materia: string | null }
   | { tipo: "clase"; id: number }
   | { tipo: "tema"; id: number; indice: number }
-  | { tipo: "transcripcion"; id: number }
+  | { tipo: "transcripcion"; id: number; segundo?: number }
   | { tipo: "estudio"; alcance: Alcance; ronda: number; volver: Vista }
   | { tipo: "simulacro"; alcance: Alcance; volver: Vista }
   | { tipo: "iniciar" }
@@ -56,6 +57,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   const [vista, setVista] = useState<Vista>(PANEL);
   const [agenda, setAgenda] = useState<Agenda>(SIN_AGENDA);
   const [ajustes, setAjustes] = useState<Record<string, string>>({});
+  const [citas, setCitas] = useState<Cita[]>([]); // las que marca el chat en la biblioteca
   const [borrador, setBorrador] = useState<Borrador | null>(null);
   const [conWindows, setConWindows] = useState<boolean | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -511,6 +513,10 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   const materiaAlcance = alcance === null ? null : "materia" in alcance ? alcance.materia : (claseDelAlcance?.materia ?? "");
   const materiaVista = vista.tipo === "lista" ? vista.materia : (materiaAlcance ?? abiertaVista?.clase.materia ?? null);
   const enBiblioteca = vista.tipo === "lista" || claseVista !== null || alcance !== null;
+  // el chat acompaña a la biblioteca, no a los cuestionarios: ahí sería soplarse
+  // (sale de la lista de clases y no de la abierta, que tarda en cargar: el panel se cerraría al tocar una cita)
+  const claseChat = clases.find((c) => c.id === claseVista);
+  const materiaChat = vista.tipo === "lista" ? vista.materia : (claseChat?.materia ?? null);
   const enVivo = fase === "cargando" || fase === "grabando";
   const usado = gasto ? gasto.gastado + gasto.reservado : 0;
 
@@ -545,8 +551,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           {gasto && usado >= gasto.tope * 0.8 && vista.tipo !== "configuracion" && (
             <div className="aviso">
               <span>
-                Ya usaste {dolares(usado)} de los {dolares(gasto.tope)} de Claude de este mes. Al llegar al tope, los resúmenes y las
-                preguntas se pausan hasta que lo amplíes en Configuración.
+                Ya usaste {dolares(usado)} de los {dolares(gasto.tope)} de Claude de este mes. Al llegar al tope, los resúmenes, las
+                preguntas y el chat se pausan hasta que lo amplíes en Configuración.
               </span>
             </div>
           )}
@@ -561,13 +567,14 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
               abrirHorarios={abrirHorarios} />
           )}
           {vista.tipo === "lista" && (
-            <ListaClases clases={clases} materias={materias} materia={vista.materia}
+            <ListaClases clases={clases} materias={materias} materia={vista.materia} citas={citas}
               abrir={(id) => setVista({ tipo: "clase", id })} iniciar={() => setVista({ tipo: "iniciar" })} />
           )}
           {vista.tipo === "clase" && abiertaVista && (
             <VistaClase
               abierta={abiertaVista}
               numero={numero}
+              citas={citas}
               progreso={progreso?.id === vista.id ? progreso.porcentaje : null}
               hayClave={clave.estado === "guardada"}
               gasto={gasto}
@@ -599,7 +606,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
               alRendir={(si) => { rindiendo.current = si; }} verEnClase={verEnClase} error={mostrarError} />
           )}
           {vista.tipo === "transcripcion" && abiertaVista && (
-            <VistaTranscripcion abierta={abiertaVista} numero={numero} volver={() => setVista({ tipo: "clase", id: vista.id })} />
+            <VistaTranscripcion abierta={abiertaVista} numero={numero} segundo={vista.segundo} volver={() => setVista({ tipo: "clase", id: vista.id })} />
           )}
           {vista.tipo === "iniciar" && (
             <IniciarClase
@@ -651,6 +658,16 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           )}
         </main>
       </div>
+
+      {materiaChat !== null && (
+        <Chat materia={materiaChat} clase={claseChat ? { id: claseChat.id, numero: numeroDe(claseChat, clases) } : null}
+          numeroDeClase={(id) => { const c = clases.find((x) => x.id === id); return c ? numeroDe(c, clases) : 0; }}
+          hayClave={clave.estado === "guardada"} enClase={enVivo}
+          verCita={(c) => setVista(c.inicio_s === null ? { tipo: "clase", id: c.clase_id } : { tipo: "transcripcion", id: c.clase_id, segundo: c.inicio_s })}
+          iluminar={setCitas} alto={ajustes.chat_alto === "1"}
+          cambiarAlto={(alto) => guardarAjuste("chat_alto", alto ? "1" : "0").then(refrescarAjustes).catch(mostrarError)}
+          abrirConfiguracion={() => setVista({ tipo: "configuracion" })} alGastar={refrescarGasto} />
+      )}
 
       {salirA && (
         <div className="velo">

@@ -2,7 +2,7 @@
 // La app solo ESCRIBE clases, marcas, ajustes, materias, horarios, eventos, fechas_descartadas, avisos, respuestas y votos;
 // todas las demás las escribe el motor.
 import Database from "@tauri-apps/plugin-sql";
-import type { RespuestaTelegram } from "./motor";
+import type { Cita, RespuestaTelegram } from "./motor";
 
 let conexion: Promise<Database> | null = null;
 const base = () => (conexion ??= Database.load("sqlite:focus.db"));
@@ -153,7 +153,7 @@ export const guardarTope = (usd: number) => guardarAjuste("tope_usd", String(usd
 
 // ---------- ajustes ----------
 
-/** tope_usd, tema, acento, app_audio, preguntas_cada, telegram_hora y botonera (su posición). La clave de Claude no está acá: la guarda Windows. */
+/** tope_usd, tema, acento, app_audio, preguntas_cada, telegram_hora, chat_alto y botonera (su posición). La clave de Claude no está acá: la guarda Windows. */
 export async function leerAjustes(): Promise<Record<string, string>> {
   const filas = await (await base()).select<{ clave: string; valor: string }[]>("SELECT clave, valor FROM ajustes");
   return Object.fromEntries(filas.map((f) => [f.clave, f.valor]));
@@ -412,6 +412,30 @@ export async function votar(preguntaId: number, valor: 1 | -1 | null) {
        ON CONFLICT (pregunta_id) DO UPDATE SET valor = excluded.valor, fecha = excluded.fecha`,
       [preguntaId, valor, ahora()],
     );
+}
+
+// ---------- chat (decisión 0010) ----------
+
+export type { Cita };
+export type MensajeChat = { rol: "user" | "assistant"; texto: string; citas: Cita[] };
+export type Aprendido = { id: number; titulo: string; fecha: string; puntos: { texto: string; cita: Cita | null }[] };
+
+/** La conversación abierta de la materia, o vacía. Las cerradas se borran cuando está guardado lo aprendido. */
+export async function conversacionDe(materia: string): Promise<MensajeChat[]> {
+  const filas = await (await base()).select<(Omit<MensajeChat, "citas"> & { citas: string })[]>(
+    `SELECT rol, texto, citas FROM chat_mensajes
+      WHERE chat_id = (SELECT max(id) FROM chats WHERE materia = $1 AND abierta) ORDER BY id`,
+    [materia],
+  );
+  return filas.map((f) => ({ ...f, citas: JSON.parse(f.citas) }));
+}
+
+export async function aprendidoDe(materia: string): Promise<Aprendido[]> {
+  const filas = await (await base()).select<(Omit<Aprendido, "puntos"> & { puntos: string })[]>(
+    "SELECT id, titulo, fecha, puntos FROM aprendido WHERE materia = $1 ORDER BY id DESC",
+    [materia],
+  );
+  return filas.map((f) => ({ ...f, puntos: JSON.parse(f.puntos) }));
 }
 
 /** Número de clase dentro de su materia: la primera es la 1. */

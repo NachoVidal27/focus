@@ -38,7 +38,8 @@ function resaltar(texto: string, posiciones: number[], largo: number): ReactNode
 const FILTROS = { todo: "Todo", importante: "Importantes", repasar: "Para repasar" } as const;
 const MARCASTE: Record<TipoMarca, string> = { importante: "★ Marcaste importante", repasar: "Marcaste para repasar" };
 
-export function VistaTranscripcion({ abierta, numero, volver }: { abierta: Abierta; numero: number; volver: () => void }) {
+/** segundo: si se llegó desde una cita del chat, a qué momento ir. */
+export function VistaTranscripcion({ abierta, numero, segundo, volver }: { abierta: Abierta; numero: number; segundo?: number; volver: () => void }) {
   const [texto, setTexto] = useState("");
   const [actual, setActual] = useState(0);
   const [filtro, setFiltro] = useState<keyof typeof FILTROS>("todo");
@@ -67,6 +68,12 @@ export function VistaTranscripcion({ abierta, numero, volver }: { abierta: Abier
     marcas?.forEach((m, i) => m.classList.toggle("actual", i === actual));
     marcas?.[actual]?.scrollIntoView({ block: "center" });
   }, [halladas, actual]);
+
+  // la frase citada: la última que empieza en ese segundo o antes (con margen, por el redondeo)
+  const citada = segundo === undefined ? -1 : abierta.segmentos.filter((s) => s.inicio_s <= segundo + 0.05).length - 1;
+  useEffect(() => {
+    if (citada >= 0) caja.current?.querySelector(".citada")?.scrollIntoView({ block: "center" });
+  }, [citada]);
 
   // cada tema se anuncia en la primera línea que le corresponde
   const tituloEn = new Map<number, string>();
@@ -117,7 +124,7 @@ export function VistaTranscripcion({ abierta, numero, volver }: { abierta: Abier
         {abierta.segmentos.map((s, i) => (filtro === "todo" || marcadas[i].tipos.has(filtro)) && (
           <Fragment key={i}>
           {pausas(i)}
-          <li className={marcadas[i].tipos.has("importante") ? "importante" : marcadas[i].tipos.has("repasar") ? "repasar" : undefined}>
+          <li className={[marcadas[i].tipos.has("importante") ? "importante" : marcadas[i].tipos.has("repasar") ? "repasar" : "", i === citada ? "citada" : ""].join(" ").trim() || undefined}>
             <span className="minuto">{minuto(s.inicio_s)}</span>
             <div>
               {[...marcadas[i].primera].map((t) => <span key={t} className={`marcaste ${t}`}>{MARCASTE[t]}</span>)}

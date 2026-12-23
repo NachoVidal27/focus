@@ -494,3 +494,56 @@ button.pastilla-color:hover, button.bloque:hover { background: color-mix(in srgb
 .falla-preguntas { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 14px; color: var(--mal); }
 .falla-preguntas button { flex-shrink: 0; color: var(--texto); }
 .aviso .enlace-clase { width: auto; height: auto; min-height: 24px; }
+
+/* ---------- chat (decisión 0010; mockup Tema) ---------- */
+.preguntar { position: fixed; right: 32px; bottom: 28px; z-index: 10; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 20px 0 16px; border-radius: 26px; background: var(--acento); color: var(--sobre-acento); font-size: 14px; font-weight: 700; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35); transition: filter 0.15s, transform 0.15s; animation: aparecer 0.2s ease-out; }
+.preguntar:hover { filter: brightness(1.07); }
+.preguntar:active { transform: scale(0.97); }
+.ventana:has(> .preguntar) main:not(:has(.lineas)) { padding-bottom: 96px; } /* que el botón no tape lo último */
+.chat { position: fixed; right: 32px; bottom: 28px; z-index: 10; width: 380px; height: min(470px, calc(100vh - 80px)); display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; border: 1px solid var(--borde); background: var(--panel-chat); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); transition: width 0.2s ease-out, height 0.2s ease-out; animation: aparecer 0.2s ease-out; }
+.chat.alto { width: 440px; height: calc(100vh - 80px); }
+:root, [data-tema="oscuro"] { --panel-chat: rgba(52, 54, 64, 0.97); }
+[data-tema="claro"] { --panel-chat: rgba(255, 255, 255, 0.98); }
+.chat header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 16px 18px 10px; }
+.chat h2 { font-size: 16px; }
+.chat header .ayuda { margin-top: 3px; }
+.botones-chat { display: flex; gap: 6px; }
+.chat header button { width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; background: var(--activo); }
+.barra-chat { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 18px 12px; border-bottom: 1px solid var(--borde); }
+.barra-chat .segmentos button { padding: 6px 12px; }
+.charla { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 16px 18px; user-select: text; }
+.charla > * { flex-shrink: 0; }
+.pregunta-chat { align-self: flex-end; max-width: 85%; padding: 10px 14px; border-radius: 14px 14px 4px 14px; background: var(--activo); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+.respuesta-chat { display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.6; color: var(--cuerpo); overflow-wrap: anywhere; }
+.respuesta-chat b { color: var(--texto); }
+.charla ul { display: grid; gap: 6px; }
+.charla li { position: relative; padding-left: 16px; }
+.charla li:not(.numerada)::before { content: ""; position: absolute; left: 3px; top: 0.65em; width: 5px; height: 5px; border-radius: 50%; background: var(--ayuda); }
+.charla li.numerada { padding-left: 0; }
+.citas { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.citas button { min-height: 28px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--borde); background: var(--activo); color: var(--cuerpo); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.citas button:hover { border-color: var(--acento-texto); color: var(--texto); }
+.charla article { font-size: 14px; line-height: 1.55; color: var(--cuerpo); }
+.charla article + article { padding-top: 14px; border-top: 1px solid var(--borde); }
+.charla article small { font-size: 12px; color: var(--ayuda); }
+.charla h3 { margin: 2px 0 8px; font-size: 15px; font-weight: 700; color: var(--texto); }
+.chat footer { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-top: 1px solid var(--borde); }
+.chat footer > .ayuda { padding: 6px; }
+.solo-clase { display: flex; align-items: center; gap: 8px; padding: 0 4px; font-size: 13px; font-weight: 600; color: var(--secundario); cursor: pointer; }
+.escribir { display: flex; align-items: flex-end; gap: 8px; padding: 4px 5px 4px 14px; border-radius: 10px; border: 1px solid var(--fuerte); background: var(--hundido); }
+.escribir:focus-within { border-color: var(--acento-texto); }
+.escribir textarea { flex: 1; min-width: 0; max-height: 120px; field-sizing: content; padding: 7px 0; border: 0; outline: 0; resize: none; background: none; color: var(--texto); font: inherit; font-size: 14px; line-height: 20px; }
+.escribir textarea::placeholder { color: var(--ayuda); opacity: 1; }
+.escribir button { width: 34px; height: 34px; flex-shrink: 0; display: grid; place-items: center; border-radius: 8px; background: var(--acento); color: var(--sobre-acento); }
+.fila-tema.citada { scroll-margin: 28px; border-color: var(--acento-texto); background: color-mix(in srgb, var(--acento) 12%, var(--tarjeta)); }
+.fila-tema.citada:hover { background: color-mix(in srgb, var(--acento) 20%, var(--tarjeta)); }
+.fila-tema.citada .numero { background: var(--acento); color: var(--sobre-acento); }
+.fila-texto .chip.citado { display: inline-block; margin-left: 10px; vertical-align: 2px; color: var(--acento-texto); background: color-mix(in srgb, var(--acento) 18%, transparent); font-variant-numeric: tabular-nums; }
+.lineas li.citada { background: color-mix(in srgb, var(--acento) 16%, transparent); }
+/* para que el chat no tape lo que se lee: la transcripción se corre siempre y, con el chat alto, toda la pantalla */
+@media (min-width: 1100px) { .ventana:has(> .chat) .lineas { padding-right: 396px; } }
+@media (min-width: 1240px) {
+  main { transition: padding 0.2s ease-out; }
+  .ventana:has(> .chat.alto) main { padding-right: 492px; }
+  .ventana:has(> .chat.alto) .lineas { padding-right: 0; }
+}

@@ -1,7 +1,7 @@
 """Acceso del motor a la base SQLite (decisión 0003).
 
 El motor solo ESCRIBE sus tablas: transcripciones, segmentos, pausas, resumenes, temas, lotes, gastos,
-preguntas y cuestionarios. Las demás (clases, marcas, ajustes, respuestas, votos...) las escribe la app.
+preguntas, cuestionarios, fragmentos, chats, chat_mensajes y aprendido. Las demás (clases, marcas, ajustes, respuestas, votos...) las escribe la app.
 La estructura (db/migraciones) la aplica la app al arrancar; el motor solo se conecta.
 """
 import json
@@ -13,7 +13,8 @@ from pathlib import Path
 
 MIGRACIONES = Path(__file__).parent.parent / "db" / "migraciones"
 TABLAS = {"clases", "transcripciones", "segmentos", "marcas", "pausas", "ajustes", "resumenes", "temas", "lotes", "gastos",
-          "preguntas", "cuestionarios", "respuestas", "votos", "materias", "eventos"}
+          "preguntas", "cuestionarios", "respuestas", "votos", "materias", "eventos",
+          "fragmentos", "chats", "chat_mensajes", "aprendido"}
 TOPE_USD = 5.0  # tope mensual si el usuario no eligió otro (la app usa el mismo valor en base.ts)
 
 
@@ -102,6 +103,7 @@ class Base:
         """Guarda la transcripción final de una vez: o queda toda, o no queda nada."""
         with self._todo_o_nada():
             self.con.execute("DELETE FROM segmentos WHERE clase_id = ? AND pasada = 'final'", (clase_id,))
+            self.con.execute("DELETE FROM fragmentos WHERE clase_id = ?", (clase_id,))  # eran del texto anterior
             self.con.executemany(
                 "INSERT INTO segmentos (clase_id, pasada, inicio_s, texto) VALUES (?, 'final', ?, ?)",
                 [(clase_id, s, t) for s, t in filas])
@@ -220,6 +222,95 @@ class Base:
 
     def cuestionarios_interrumpidos(self):
         return [f["clase_id"] for f in self._filas("SELECT clase_id FROM cuestionarios WHERE estado = 'procesando'")]
+
+    # ---------- chat (decisión 0010) ----------
+
+    def clases_sin_huellas(self, modelo, materia=None):
+        """Clases con transcripción final a las que les falta alguna huella de este modelo, la más nueva primero."""
+        return [f["id"] for f in self._filas(
+            """SELECT c.id FROM clases c
+                WHERE (? IS NULL OR c.materia = ?)
+                  AND EXISTS (SELECT 1 FROM segmentos s WHERE s.clase_id = c.id AND s.pasada = 'final')
+                  AND (NOT EXISTS (SELECT 1 FROM fragmentos f WHERE f.clase_id = c.id)
+                       OR EXISTS (SELECT 1 FROM fragmentos f WHERE f.clase_id = c.id AND f.modelo IS NOT ?))
+                ORDER BY c.id DESC""", materia, materia, modelo)]
+
+    def fragmentos(self, clase_id):
+        return self._filas("SELECT id, texto FROM fragmentos WHERE clase_id = ? ORDER BY inicio_s", clase_id)
+
+    def guardar_fragmentos(self, clase_id, fragmentos):
+        """fragmentos: [(inicio_s, fin_s, texto)], todavía sin huella: ya se pueden buscar por palabras."""
+        with self._todo_o_nada():
+            self.con.execute("DELETE FROM fragmentos WHERE clase_id = ?", (clase_id,))
+            self.con.executemany("INSERT INTO fragmentos (clase_id, inicio_s, fin_s, texto) VALUES (?, ?, ?, ?)",
+                                 [(clase_id, *f) for f in fragmentos])
+
+    def guardar_huellas(self, modelo, filas):
+        """filas: [(id del fragmento, bytes)]"""
+        with self._todo_o_nada():
+            self.con.executemany("UPDATE fragmentos SET modelo = ?, huella = ? WHERE id = ?",
+                                 [(modelo, huella, i) for i, huella in filas])
+
+    def huellas(self, modelo, materia, clase_id=None):
+        return self._filas(
+            """SELECT f.id, f.huella FROM fragmentos f JOIN clases c ON c.id = f.clase_id
+                WHERE f.modelo = ? AND c.materia = ? AND (? IS NULL OR c.id = ?)""", modelo, materia, clase_id, clase_id)
+
+    def fragmentos_con_palabras(self, consulta, materia, clase_id, cuantos):
+        """Los ids, el mejor primero: rank es el puntaje BM25, que premia las palabras poco comunes."""
+        return [f["id"] for f in self._filas(
+            """SELECT f.id FROM fragmentos_palabras p JOIN fragmentos f ON f.id = p.rowid JOIN clases c ON c.id = f.clase_id
+                WHERE fragmentos_palabras MATCH ? AND c.materia = ? AND (? IS NULL OR c.id = ?)
+                ORDER BY p.rank LIMIT ?""", consulta, materia, clase_id, clase_id, cuantos)]
+
+    def tramos(self, ids):
+        """Los fragmentos elegidos, en orden de clase: [(clase_id, inicio_s, fin_s)]"""
+        return [tuple(f) for f in self._filas(
+            f"""SELECT clase_id, inicio_s, fin_s FROM fragmentos WHERE id IN ({', '.join('?' * len(ids))})
+                 ORDER BY clase_id, inicio_s""", *ids)]
+
+    def clases_de(self, materia):
+        """Todas las de la materia, en orden: la primera es la Clase 1, igual que en la app."""
+        return self._filas("SELECT id, inicio FROM clases WHERE materia = ? ORDER BY id", materia)
+
+    def chat_abierto(self, materia):
+        filas = self._filas("SELECT id FROM chats WHERE materia = ? AND abierta ORDER BY id DESC LIMIT 1", materia)
+        return filas[0]["id"] if filas else None
+
+    def mensajes(self, chat_id):
+        return self._filas("SELECT rol, texto, citas FROM chat_mensajes WHERE chat_id = ? ORDER BY id", chat_id)
+
+    def guardar_intercambio(self, materia, pregunta, respuesta, citas):
+        """La pregunta y su respuesta entran juntas: si Claude falla, no queda una pregunta suelta."""
+        chat_id = self.chat_abierto(materia)
+        with self._todo_o_nada():
+            if chat_id is None:
+                chat_id = self.con.execute("INSERT INTO chats (materia, actualizado) VALUES (?, ?)", (materia, ahora())).lastrowid
+            self.con.execute("UPDATE chats SET actualizado = ? WHERE id = ?", (ahora(), chat_id))
+            self.con.executemany(
+                "INSERT INTO chat_mensajes (chat_id, rol, texto, citas) VALUES (?, ?, ?, ?)",
+                [(chat_id, "user", pregunta, "[]"), (chat_id, "assistant", respuesta, json.dumps(citas))])
+
+    def cerrar_chats(self, materia=None):
+        """Sin materia: todos."""
+        self._guardar("UPDATE chats SET abierta = 0 WHERE ? IS NULL OR materia = ?", materia, materia)
+
+    def cerrar_chats_quietos(self, desde):
+        """Los que no tienen mensajes nuevos desde ese momento (datetime con zona)."""
+        for f in self._filas("SELECT id, actualizado FROM chats WHERE abierta"):
+            if datetime.fromisoformat(f["actualizado"]) < desde:
+                self._guardar("UPDATE chats SET abierta = 0 WHERE id = ?", f["id"])
+
+    def chats_por_resumir(self):
+        return self._filas("SELECT id, materia FROM chats WHERE NOT abierta ORDER BY id")
+
+    def guardar_aprendido(self, chat_id, materia, titulo, puntos):
+        """Reemplaza la conversación por lo que quedó de ella. Sin puntos, solo la borra."""
+        with self._todo_o_nada():
+            if puntos:
+                self.con.execute("INSERT INTO aprendido (materia, titulo, puntos, fecha) VALUES (?, ?, ?, ?)",
+                                 (materia, titulo, json.dumps(puntos, ensure_ascii=False), ahora()))
+            self.con.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
 
     # ---------- Telegram (decisión 0009) ----------
 
