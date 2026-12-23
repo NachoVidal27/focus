@@ -7,6 +7,9 @@ export type AppConAudio = { pid: number; nombre: string; sonando: boolean };
 
 export type RespuestaTelegram = { pregunta_id: number; elegida: number; acierto: boolean; fecha: string };
 
+/** Adónde lleva una cita del chat. inicio_s null: la clase entera, no un momento. */
+export type Cita = { clase_id: number; inicio_s: number | null };
+
 export type EventoMotor =
   | { evento: "listo"; version: number; pendientes: number[] }
   | { evento: "apps"; apps: AppConAudio[] }
@@ -28,6 +31,11 @@ export type EventoMotor =
   | { evento: "preguntas_vivo"; clase_id: number; activas: boolean; mensaje?: string | null }
   | { evento: "telegram"; estado: "sin_conectar" | "esperando" | "conectado" | "no_disponible"; mensaje?: string; bot?: string; codigo?: string }
   | { evento: "respuestas_telegram"; respuestas: RespuestaTelegram[] }
+  | { evento: "chat"; materia: string; estado: "preparando" | "buscando" }
+  | { evento: "chat"; materia: string; estado: "escribiendo"; trozo: string }
+  | { evento: "chat"; materia: string; estado: "listo"; texto: string; citas: Cita[] }
+  | { evento: "chat"; materia: string; estado: "error"; mensaje: string }
+  | { evento: "aprendido"; materia: string; estado: "resumiendo" | "listo" | "pendiente"; mensaje?: string }
   | { evento: "clave"; estado: "guardada" | "falta" | "rechazada"; mensaje?: string }
   | { evento: "error"; clase_id?: number; mensaje: string }
   | { evento: "motor_cerrado" };
@@ -44,6 +52,8 @@ export type OrdenMotor =
   | { cmd: "preguntas"; clase_id: number; mas: boolean }
   | { cmd: "preguntas_vivo"; activas: boolean; cada_min?: number }
   | { cmd: "telegram"; accion: "estado" | "conectar" | "desconectar" | "sincronizar" }
+  | { cmd: "chat"; materia: string; pregunta: string; clase_id?: number }
+  | { cmd: "chat_nueva"; materia: string }
   | { cmd: "clave"; valor?: string };
 
 export const enviar = (orden: OrdenMotor) => invoke<void>("motor_enviar", { orden });

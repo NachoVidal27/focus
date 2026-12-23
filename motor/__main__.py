@@ -18,6 +18,11 @@ La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes 
      (crea las preguntas de los temas que no tienen; con "mas", otra tanda para todos)
   {"cmd": "preguntas_vivo", "activas": true, "cada_min": 15}  -> evento "preguntas_vivo" {clase_id, activas, mensaje}
      (y durante la clase, evento "preguntas" {clase_id, cantidad} cada vez que hay nuevas)
+  {"cmd": "chat", "materia": "Redes", "pregunta": "...", "clase_id": 3}  -> eventos "chat" {materia, estado, ...}
+     (clase_id opcional: busca solo en esa. estado: preparando | buscando | escribiendo {trozo} | listo {texto, citas} |
+      error {mensaje}. Con una clase en curso responde error: el chat vuelve al terminar)
+  {"cmd": "chat_nueva", "materia": "Redes"}            -> cierra la conversación y guarda lo aprendido: evento
+     "aprendido" {materia, estado: resumiendo | listo | pendiente, mensaje}
   {"cmd": "clave"}                                     -> evento "clave" {estado: guardada | falta}
      (con "valor": la comprueba, la guarda en Windows y responde guardada | rechazada)
   {"cmd": "telegram", "accion": "estado"}              -> evento "telegram" {estado, mensaje, bot, codigo}
@@ -37,6 +42,8 @@ from pathlib import Path
 from . import protocolo
 from .audio import apps_con_audio, buscar_app
 from .base import Base, crear_base
+from .busqueda import Huellas
+from .chat import Chat
 from .preguntas import Preguntador
 from .protocolo import emitir
 from .resumen import Resumidor
@@ -85,9 +92,12 @@ def main():
         return Sesion(base, clase_id, carpeta_audio / f"clase-{clase_id}.wav", a.modelos, a.dispositivo,
                       al_terminar=resumidor.clase_lista, **extra)
 
+    sesion = None
+    chat = Chat(base, Huellas(a.modelos), grabando=lambda: sesion is not None and sesion.grabando)
+    chat.start()
+
     # retomar las clases que quedaron a medias (por ejemplo, si se cerró la app procesando)
     cola = [nueva_sesion(clase_id) for clase_id, _ in base.pendientes()]
-    sesion = None
 
     def siguiente():
         nonlocal sesion
@@ -122,6 +132,7 @@ def main():
                         emitir("error", clase_id=clase_id,
                                mensaje=f"No encontré {orden.get('app') or 'Zoom'} abierto.")
                     else:
+                        chat.empieza_clase()
                         sesion = nueva_sesion(clase_id, pid=pid, app=app, glosario=orden.get("glosario"))
                         sesion.start()
             elif cmd == "sesion":
@@ -158,6 +169,10 @@ def main():
                     raise RuntimeError("No hay ninguna clase grabándose.")
                 else:
                     preguntador.activar(sesion, orden.get("cada_min") or 15)
+            elif cmd == "chat":
+                chat.preguntar(orden["materia"], orden["pregunta"], orden.get("clase_id"))
+            elif cmd == "chat_nueva":
+                chat.nueva(orden["materia"])
             elif cmd == "clave":
                 if valor := (orden.get("valor") or "").strip():
                     resumidor.cargar_clave(valor)

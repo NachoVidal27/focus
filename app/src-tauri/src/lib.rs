@@ -69,6 +69,12 @@ fn migraciones() -> Vec<Migration> {
             sql: include_str!("../../../db/migraciones/0006_preguntas.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 7,
+            description: "chat de la biblioteca: fragmentos, conversaciones y lo aprendido",
+            sql: include_str!("../../../db/migraciones/0007_chat.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

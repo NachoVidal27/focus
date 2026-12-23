@@ -46,6 +46,12 @@ export const IconoReanudar = () => <Icono tam={20}><path d="M7 4l13 8-13 8z" /><
 export const IconoTerminar = () => <Icono tam={20}><rect x="5" y="5" width="14" height="14" rx="2.5" /></Icono>;
 export const IconoAbrir = () => <Icono><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></Icono>;
 
+// ---------- chat ----------
+export const IconoChat = () => <Icono tam={20} trazo={2}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></Icono>;
+export const IconoAgrandar = () => <Icono tam={16} trazo={2}><path d="M7 8l5-5 5 5M7 16l5 5 5-5" /></Icono>;
+export const IconoAchicar = () => <Icono tam={16} trazo={2}><path d="M7 4l5 5 5-5M7 20l5-5 5 5" /></Icono>;
+export const IconoEnviar = () => <Icono tam={16} trazo={2.2}><path d="M12 19V5M5 12l7-7 7 7" /></Icono>;
+
 // ---------- cuestionario ----------
 export const IconoReloj = () => <Icono tam={16} trazo={2}><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2M9 2h6" /></Icono>;
 export const IconoPulgar = ({ abajo }: { abajo?: boolean }) => (

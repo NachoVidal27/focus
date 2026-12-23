@@ -1,7 +1,7 @@
 // Biblioteca: las clases de una materia, los temas de una clase y el detalle de cada tema.
 // Cada nivel se abre en la misma ventana, para que ninguna pantalla quede cargada.
-import type { ReactNode } from "react";
-import { numeroDe, type Clase, type Cuestionario, type Gasto, type Marca, type Materia, type Pausa, type Resumen, type Segmento, type Tema } from "./base";
+import { useEffect, useRef, type ReactNode } from "react";
+import { numeroDe, type Cita, type Clase, type Cuestionario, type Gasto, type Marca, type Materia, type Pausa, type Resumen, type Segmento, type Tema } from "./base";
 import { dia, dolares, duracion, hora, mesActual, minuto, plural } from "./formato";
 import { IconoBiblioteca, IconoImportante, IconoListo, IconoRepasar, IconoSeguir, IconoVolver } from "./Iconos";
 import { contar, lineasDe, marcasEntre } from "./marcas";
@@ -18,18 +18,37 @@ export type Abierta = {
 
 export const contenidos = (temas: Tema[]) => temas.filter((t) => t.es_contenido);
 
+/** El tema que se estaba dando en ese segundo. Si no era de estudio (un aviso, una charla), el más cercano. */
+function temaEn(temas: Tema[], segundo: number) {
+  const distancia = (t: Tema) => Math.max(t.inicio_s - segundo, segundo - (t.fin_s ?? Infinity), 0);
+  // con igual distancia gana el último: donde termina un tema empieza el siguiente
+  return temas.reduce<Tema | null>((mejor, t) => (mejor && distancia(mejor) < distancia(t) ? mejor : t), null);
+}
+
+/** Trae a la vista la primera fila marcada por el chat, si no se ve. */
+function useMostrarCitada(clave: number | undefined) {
+  const lista = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (clave !== undefined) lista.current?.querySelector(".citada")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [clave]);
+  return lista;
+}
+
 // ---------- lista de clases ----------
 
 type ListaProps = {
   clases: Clase[];
   materias: Materia[];
   materia: string | null; // null = todas
+  citas: Cita[]; // lo que está citando el chat
   abrir: (id: number) => void;
   iniciar: () => void;
 };
 
-export function ListaClases({ clases, materias, materia, abrir, iniciar }: ListaProps) {
+export function ListaClases({ clases, materias, materia, citas, abrir, iniciar }: ListaProps) {
   const visibles = clases.filter((c) => materia === null || c.materia === materia);
+  const citada = (id: number) => citas.some((c) => c.clase_id === id);
+  const lista = useMostrarCitada(visibles.find((c) => citada(c.id))?.id);
   if (visibles.length === 0)
     return (
       <>
@@ -55,13 +74,13 @@ export function ListaClases({ clases, materias, materia, abrir, iniciar }: Lista
           <button className="primario" onClick={iniciar}>Iniciar sesión de clase</button>
         </div>
       </div>
-      <ul className="filas">
+      <ul className="filas" ref={lista}>
         {visibles.map((c) => (
           <li key={c.id}>
-            <button className="fila-tema" onClick={() => abrir(c.id)}>
+            <button className={citada(c.id) ? "fila-tema citada" : "fila-tema"} onClick={() => abrir(c.id)}>
               <span className="cuadrado" style={{ background: materias.find((m) => m.nombre === c.materia)?.color ?? "var(--neutro)" }} />
               <span className="fila-texto">
-                <b>{c.materia || "Sin materia"} · Clase {numeroDe(c, clases)}</b>
+                <b>{c.materia || "Sin materia"} · Clase {numeroDe(c, clases)}{" "}{citada(c.id) && <span className="chip citado">Citada</span>}</b>
                 <small>{dia(c.inicio)}, {hora(c.inicio)}</small>
               </span>
               {c.estado === "grabando" && <span className="chip mal">Grabando</span>}
@@ -82,6 +101,7 @@ export function ListaClases({ clases, materias, materia, abrir, iniciar }: Lista
 type ClaseProps = {
   abierta: Abierta;
   numero: number;
+  citas: Cita[]; // lo que está citando el chat
   progreso: number | null; // porcentaje de la transcripción final, si se está haciendo ahora
   hayClave: boolean;
   gasto: Gasto | null;
@@ -102,6 +122,12 @@ export function VistaClase(p: ClaseProps) {
   // si todavía faltan o fallaron algunos, igual mostramos los que ya se resumieron
   const mostrarTemas = listo || deEstudio.some((t) => t.resumen);
   const total = clase.duracion_s ?? segmentos[segmentos.length - 1]?.inicio_s ?? 0;
+  const minutosCitados = new Map<number, number[]>(); // por tema
+  for (const c of p.citas) {
+    const tema = c.clase_id === clase.id && c.inicio_s !== null ? temaEn(deEstudio, c.inicio_s) : null;
+    if (tema) minutosCitados.set(tema.id, [...(minutosCitados.get(tema.id) ?? []), c.inicio_s!]);
+  }
+  const lista = useMostrarCitada(deEstudio.find((t) => minutosCitados.has(t.id))?.id);
   const datos = [total > 0 && duracion(total), mostrarTemas && plural(deEstudio.length, "tema", "temas"), ...contar(marcas).map((c) => c.texto),
     preguntas.total > 0 && plural(preguntas.total, "pregunta", "preguntas"), preguntas.repasar > 0 && `${preguntas.repasar} para repasar`];
   return (
@@ -152,13 +178,16 @@ export function VistaClase(p: ClaseProps) {
       {mostrarTemas && (
         <section>
           <h2>Temas de la clase</h2>
-          <ul className="filas">
+          <ul className="filas" ref={lista}>
             {deEstudio.map((t, i) => (
               <li key={t.id}>
-                <button className="fila-tema" onClick={() => p.abrirTema(i)}>
+                <button className={minutosCitados.has(t.id) ? "fila-tema citada" : "fila-tema"} onClick={() => p.abrirTema(i)}>
                   <span className="numero">{i + 1}</span>
                   <span className="fila-texto">
-                    <b>{t.titulo}</b>
+                    <b>
+                      {t.titulo}{" "}
+                      {minutosCitados.has(t.id) && <span className="chip citado">Citado · min {minutosCitados.get(t.id)!.map(minuto).join(", ")}</span>}
+                    </b>
                     <small>{t.resumen?.idea_central ?? t.error ?? "Resumen pendiente"}</small>
                   </span>
                   {t.error && !t.resumen && <span className="chip mal">Sin resumen</span>}

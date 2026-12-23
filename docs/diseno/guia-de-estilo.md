@@ -71,7 +71,7 @@ Vidrio: Mica (ventana) y Acrylic (botonera, avisos, chat) de Windows 11.
 | Interruptor | 42 × 24 px |
 | Botonera flotante | píldora, botones de 44 px solo icono, se atenúa sin mouse |
 | Aviso | 340 px, abajo a la derecha |
-| Botón "Preguntar" | 52 px redondo; chat de 380 × 470 px |
+| Botón "Preguntar" | 52 px redondo; chat de 380 × 470 px, o de 440 px y todo el alto al agrandarlo |
 
 ## Iconos, animación y accesibilidad
 
