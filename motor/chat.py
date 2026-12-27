@@ -1,6 +1,7 @@
 """El chat de la biblioteca, en un hilo propio (decisión 0010). Responde Haiku.
 
   - Al terminar cada clase, corta la transcripción final en fragmentos y calcula sus huellas.
+  - También calcula las huellas del material que subió el usuario (decisión 0011).
   - Con cada pregunta, busca los fragmentos que hablan de eso y le manda a Claude solo esos (RAG).
   - Al cerrar una conversación guarda lo que se aprendió y borra los mensajes.
 
@@ -21,12 +22,15 @@ from .resumen import TopeAlcanzado, cobro, frenar_si_pasa
 
 log = logging.getLogger(__name__)
 MIRAR_CADA_S = 5
-FRAGMENTOS = 8               # cuántos se le mandan a Claude
+FRAGMENTOS = 8               # cuántos de las clases se le mandan a Claude
+DE_MATERIAL = 4              # y cuántos, además, de cada tipo de material
+HUELLAS_POR_VEZ = 32         # un libro se prepara de a poco, para no hacer esperar a una pregunta
 RECORDAR = 6                 # mensajes anteriores que ve: tres idas y vueltas
 CERRAR_A_LOS_MIN = 30        # una conversación quieta se da por terminada
 REINTENTAR_S = 10 * 60       # si falló bajar el modelo o resumir una conversación
 JUNTAR_S = 90                # dos citas de la misma clase a menos de esto son el mismo momento
 MAX_CITAS = 5
+MAX_CITAS_MATERIAL = 3       # de esas 5, para que las clases no tapen a los archivos ni al revés
 
 
 def _dia(clase):
@@ -83,6 +87,9 @@ class Chat(threading.Thread):
             self.resumir_cerradas()
         elif pendientes := self.base.clases_sin_huellas(busqueda.MODELO):
             self.preparar_clase(pendientes[0])
+        elif time.monotonic() >= self.modelo_no_antes:
+            while self.cola.empty() and not self.grabando() and self.preparar_material():
+                pass
 
     def _soltar_todo(self):
         self.huellas.liberar()
@@ -109,22 +116,58 @@ class Chat(threading.Thread):
         log.info("Clase %s lista para el chat: %d fragmentos en %.1f s", clase_id, len(fragmentos), time.monotonic() - t0)
         return True
 
+    def preparar_material(self):
+        """Las huellas de una tanda de fragmentos. False si no queda nada, o si hay que esperar."""
+        fragmentos = self.base.material_sin_huellas(busqueda.MODELO, HUELLAS_POR_VEZ)
+        if not fragmentos:
+            return False
+        try:
+            calculadas = self.huellas.de_fragmentos([f["texto"] for f in fragmentos])
+        except Exception as e:
+            log.warning("No pude calcular las huellas del material: %s", e)
+            self.modelo_no_antes = time.monotonic() + REINTENTAR_S
+            return False
+        self.base.guardar_huellas_material(busqueda.MODELO, [(f["id"], h.tobytes()) for f, h in zip(fragmentos, calculadas)])
+        return True
+
     # ---------- buscar ----------
 
     def buscar(self, materia, preguntas, clase_id=None):
         """-> ids de los fragmentos que mejor responden, combinando las dos búsquedas."""
-        listas = []
-        for p in preguntas:
-            if consulta := busqueda.consulta_palabras(p):
-                listas.append(self.base.fragmentos_con_palabras(consulta, materia, clase_id, busqueda.POR_BUSQUEDA))
-        filas = self.base.huellas(busqueda.MODELO, materia, clase_id)
+        return self._buscar(preguntas, FRAGMENTOS, self.base.huellas(busqueda.MODELO, materia, clase_id),
+                            lambda consulta: self.base.fragmentos_con_palabras(consulta, materia, clase_id, busqueda.POR_BUSQUEDA))
+
+    def buscar_material(self, materia, preguntas):
+        """-> ids. Cada tipo se busca aparte: si compitieran con las clases, que suelen explicar el tema con más
+        palabras, "¿qué se tomó sobre esto?" casi nunca encontraría el parcial."""
+        return [i for tipo in ("academico", "evaluacion") for i in self._buscar(
+            preguntas, DE_MATERIAL, self.base.huellas_material(busqueda.MODELO, materia, tipo),
+            lambda consulta: self.base.material_con_palabras(consulta, materia, tipo, busqueda.POR_BUSQUEDA))]
+
+    def _buscar(self, preguntas, cuantos, filas, con_palabras):
+        """filas: las huellas entre las que se busca. con_palabras: consulta -> ids, el mejor primero."""
+        listas = [con_palabras(consulta) for p in preguntas if (consulta := busqueda.consulta_palabras(p))]
         if filas:
             try:
                 matriz = np.frombuffer(b"".join(f["huella"] for f in filas), dtype=np.float32).reshape(len(filas), -1)
                 listas += busqueda.por_significado(self.huellas.de_preguntas(preguntas), matriz, [f["id"] for f in filas])
             except Exception as e:
                 log.warning("Busco solo por palabras: %s", e)
-        return busqueda.combinar(listas, FRAGMENTOS)
+        return busqueda.combinar(listas, cuantos)
+
+    def _fuentes_material(self, ids):
+        """Igual que _fuentes, con una fuente por página. El título va en la cita: sigue sirviendo si se quita el archivo."""
+        paginas = {}
+        for f in self.base.fragmentos_de_material(ids) if ids else []:
+            paginas.setdefault((f["material_id"], f["pagina"]), (f, []))[1].append(f["texto"])
+        fuentes, citas = [], []
+        for (material_id, pagina), (f, textos) in paginas.items():
+            corto, largo = ("diap.", "diapositiva") if f["formato"] == "pptx" else ("pág.", "página")
+            tipo = "Evaluación anterior" if f["tipo"] == "evaluacion" else "Material académico"
+            fuentes.append((f"{tipo}: {f['nombre']}" + (f", {largo} {pagina}" if pagina else ""), textos))
+            cita = {"material_id": material_id, "titulo": f["nombre"] + (f" · {corto} {pagina}" if pagina else "")}
+            citas.append([cita] * len(textos))
+        return fuentes, citas
 
     def _fuentes(self, materia, ids, solo_clase):
         """-> ([(titulo, [texto])], [[cita]]): lo que lee Claude y, en las mismas posiciones, adónde lleva cada cita."""
@@ -174,10 +217,13 @@ class Chat(threading.Thread):
             historia = [(m["rol"], m["texto"]) for m in self.base.mensajes(chat_id)][-RECORDAR:] if chat_id else []
             # "¿y un ejemplo?" no dice de qué: se busca también junto con la pregunta anterior
             anterior = next((t for rol, t in reversed(historia) if rol == "user"), None)
-            ids = self.buscar(materia, [pregunta, *([f"{anterior} {pregunta}"] if anterior else [])], clase_id)
-            fuentes, citas = self._fuentes(materia, ids, clase_id)
+            preguntas = [pregunta, *([f"{anterior} {pregunta}"] if anterior else [])]
+            fuentes, citas = self._fuentes(materia, self.buscar(materia, preguntas, clase_id), clase_id)
+            if clase_id is None:
+                del_material, citas_material = self._fuentes_material(self.buscar_material(materia, preguntas))
+                fuentes, citas = fuentes + del_material, citas + citas_material
             if not fuentes:
-                avisar("error", mensaje="Todavía no hay transcripciones finales para buscar.")
+                avisar("error", mensaje="Todavía no hay transcripciones finales ni material para buscar.")
                 return
             pedido = claude.pedido_chat(materia, fuentes, historia, pregunta)
             frenar_si_pasa(self.base, claude.estimar(pedido))
@@ -199,13 +245,18 @@ class Chat(threading.Thread):
     @staticmethod
     def _elegir_citas(citas):
         """Claude cita frase por frase: varias seguidas son un solo botón, que lleva a la primera. La cita al
-        índice, que es a la clase entera, sobra si ya hay otra de esa clase."""
+        índice, que es a la clase entera, sobra si ya hay otra de esa clase. Las de archivos van al final."""
+        material = []
+        for c in citas:
+            if "material_id" in c and c not in material:
+                material.append(c)
+        material = material[:MAX_CITAS_MATERIAL]
         elegidas = []
-        for c in sorted(citas, key=lambda c: (c["clase_id"], c["inicio_s"] is None, c["inicio_s"] or 0)):
+        for c in sorted((c for c in citas if "clase_id" in c), key=lambda c: (c["clase_id"], c["inicio_s"] is None, c["inicio_s"] or 0)):
             previa = elegidas[-1] if elegidas and elegidas[-1]["clase_id"] == c["clase_id"] else None
             if previa is None or (c["inicio_s"] is not None and c["inicio_s"] - previa["inicio_s"] > JUNTAR_S):
                 elegidas.append(c)
-        return elegidas[:MAX_CITAS]
+        return elegidas[:MAX_CITAS - len(material)] + material
 
     # ---------- lo aprendido ----------
 
@@ -224,8 +275,8 @@ class Chat(threading.Thread):
                 emitir("aprendido", materia=materia, estado="resumiendo")
                 mensajes = self.base.mensajes(chat["id"])
                 numeros = {c["id"]: n for n, c in enumerate(self.base.clases_de(materia), 1)}
-                fuentes = [c for m in mensajes for c in json.loads(m["citas"]) if c["clase_id"] in numeros]
-                rotulos = [f"Clase {numeros[c['clase_id']]}" + ("" if c["inicio_s"] is None else f", minuto {_minuto(c['inicio_s'])}")
+                fuentes = [c for m in mensajes for c in json.loads(m["citas"]) if "material_id" in c or c["clase_id"] in numeros]
+                rotulos = [c["titulo"] if "material_id" in c else f"Clase {numeros[c['clase_id']]}" + ("" if c["inicio_s"] is None else f", minuto {_minuto(c['inicio_s'])}")
                            for c in fuentes]
                 pedido = claude.pedido_aprendido(materia, [(m["rol"], m["texto"] + self._usadas(m, fuentes)) for m in mensajes], rotulos)
                 frenar_si_pasa(self.base, claude.estimar(pedido))

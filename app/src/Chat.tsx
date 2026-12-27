@@ -1,7 +1,7 @@
 // El botón flotante "Preguntar" y su panel (decisión 0010; mockup Tema). Vive afuera de las pantallas: al tocar
 // una cita cambia lo que se ve detrás y la conversación sigue abierta.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { aprendidoDe, conversacionDe, type Aprendido, type Cita, type MensajeChat } from "./base";
+import { aprendidoDe, conversacionDe, type Aprendido, type Cita, type CitaClase, type MensajeChat } from "./base";
 import { dia, minuto } from "./formato";
 import { IconoAchicar, IconoAgrandar, IconoCerrar, IconoChat, IconoEnviar } from "./Iconos";
 import { enviar, escucharMotor } from "./motor";
@@ -13,14 +13,14 @@ type Props = {
   hayClave: boolean;
   enClase: boolean; // mientras se graba, la memoria es para Zoom y Whisper
   verCita: (c: Cita) => void;
-  iluminar: (cs: Cita[]) => void; // las citas que se marcan en la biblioteca, al lado del chat
+  iluminar: (cs: CitaClase[]) => void; // las citas que se marcan en la biblioteca, al lado del chat
   alto: boolean; // ocupa todo el alto de la ventana
   cambiarAlto: (alto: boolean) => void;
   abrirConfiguracion: () => void;
   alGastar: () => void;
 };
 
-const ESPERAS = { preparando: "Preparando tus clases…", buscando: "Buscando en tus clases…" };
+const ESPERAS = { preparando: "Preparando tus clases…", buscando: "Buscando en tu materia…" };
 
 export function Chat(props: Props) {
   const [abierto, setAbierto] = useState<boolean | null>(null); // null: todavía no se abrió
@@ -87,7 +87,8 @@ function Panel({ materia, clase, numeroDeClase, hayClave, enClase, verCita, ilum
 
   // se marca lo que cita la última respuesta; al apuntar a una cita, solo esa
   useEffect(() => {
-    iluminar(apuntada ? [apuntada] : vista === "chat" ? (mensajes[mensajes.length - 1]?.citas ?? []) : []);
+    const citas = apuntada ? [apuntada] : vista === "chat" ? (mensajes[mensajes.length - 1]?.citas ?? []) : [];
+    iluminar(citas.filter((c) => "clase_id" in c));
   }, [apuntada, vista, mensajes]);
   useEffect(() => () => iluminar([]), []);
 
@@ -116,7 +117,7 @@ function Panel({ materia, clase, numeroDeClase, hayClave, enClase, verCita, ilum
       {cs.map((c, i) => (
         <button key={i} onClick={() => verCita(c)} onMouseEnter={() => setApuntada(c)} onMouseLeave={() => setApuntada(null)}
           onFocus={() => setApuntada(c)} onBlur={() => setApuntada(null)}>
-          Clase {numeroDeClase(c.clase_id)}{c.inicio_s !== null && ` · min ${minuto(c.inicio_s)}`}
+          {"material_id" in c ? c.titulo : `Clase ${numeroDeClase(c.clase_id)}${c.inicio_s !== null ? ` · min ${minuto(c.inicio_s)}` : ""}`}
         </button>
       ))}
     </div>
@@ -127,7 +128,7 @@ function Panel({ materia, clase, numeroDeClase, hayClave, enClase, verCita, ilum
       <header>
         <div>
           <h2>{materia ? "Preguntale a la materia" : "Preguntales a tus clases"}</h2>
-          <p className="ayuda">Responde solo con tus clases</p>
+          <p className="ayuda">Responde solo con tus clases y tu material</p>
         </div>
         <div className="botones-chat">
           <button aria-label={alto ? "Achicar chat" : "Agrandar chat"} title={alto ? "Achicar" : "Agrandar"} onClick={() => cambiarAlto(!alto)}>
@@ -165,7 +166,7 @@ function Panel({ materia, clase, numeroDeClase, hayClave, enClase, verCita, ilum
           <div className="charla" ref={caja} tabIndex={0} aria-label="Conversación">
             {mensajes.length === 0 && (
               <p className="ayuda">
-                Preguntá lo que no te quedó claro. Cada respuesta te lleva al minuto donde se explicó.
+                Preguntá lo que no te quedó claro. Cada respuesta te lleva al minuto o al archivo de donde salió.
                 <br /><br />
                 Al tocar “Nueva”, o si pasan 30 minutos, se guarda lo que aprendiste y se borra la conversación.
               </p>

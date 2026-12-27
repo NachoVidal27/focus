@@ -2,6 +2,7 @@
 
   uv run prueba.py recortar CLASE.mp4 --inicio 12:30   -> datos/fragmento.wav (5 min)
   uv run prueba.py medir                               -> transcribe con cada motor y mide
+  uv run prueba.py medir --vad --glosario terminos.txt -> igual, con un glosario (un término por línea)
   uv run prueba.py precision                           -> compara con datos/referencia.txt
 """
 import argparse
@@ -131,21 +132,29 @@ def cortar_en_silencios(audio, maximo_s=28):
     return [(inicio / HZ, audio[inicio:fin]) for inicio, fin in tramos]
 
 
-def transcribir_openvino(carpeta, dispositivo, _tipo):
+def transcribir_openvino(carpeta, dispositivo, _tipo, glosario=None):
     import openvino_genai
+
+    extra = {}
+    if glosario:  # el mismo texto que arma la app
+        from motor.audio import texto_glosario
+        terminos = [t.strip() for t in glosario.read_text(encoding="utf-8-sig").splitlines() if t.strip()]
+        extra["initial_prompt"] = texto_glosario(terminos)
 
     t = time.perf_counter()
     modelo = openvino_genai.WhisperPipeline(str(carpeta), dispositivo)
     carga = time.perf_counter() - t
 
     def correr(audio, _vad):
-        r = modelo.generate(audio, language="<|es|>", task="transcribe", return_timestamps=True)
+        r = modelo.generate(audio, language="<|es|>", task="transcribe", return_timestamps=True, **extra)
         return [(c.start_ts, c.text.strip()) for c in r.chunks]
 
     return carga, correr
 
 
-def transcribir_faster(carpeta, dispositivo, tipo):
+def transcribir_faster(carpeta, dispositivo, tipo, glosario=None):
+    if glosario:
+        sys.exit("El glosario se mide solo con los modelos de OpenVINO, que son los que usa la app")
     if dispositivo == "cuda":  # Windows tiene que saber dónde están las librerías de NVIDIA
         for d in (Path(sysconfig.get_paths()["purelib"]) / "nvidia").glob("*/bin"):
             os.add_dll_directory(str(d))
@@ -164,14 +173,14 @@ def transcribir_faster(carpeta, dispositivo, tipo):
     return carga, correr
 
 
-def medir_una(nombre, ruta_audio, salida, vad):
+def medir_una(nombre, ruta_audio, salida, vad, glosario=None):
     """Corre una sola configuración. Cada una va en su propio proceso para no mezclar memoria."""
     motor, carpeta, dispositivo, tipo = CONFIGS[nombre]
     audio = leer_wav(ruta_audio)
     duracion = len(audio) / HZ
     medidor = Medidor(nvidia=dispositivo == "cuda")
     preparar = transcribir_openvino if motor == "openvino" else transcribir_faster
-    carga, correr = preparar(MODELOS / carpeta, dispositivo, tipo)
+    carga, correr = preparar(MODELOS / carpeta, dispositivo, tipo, glosario)
 
     cpu0, t0 = medidor.cpu(), time.perf_counter()
     tramos = cortar_en_silencios(audio) if vad else [(0, audio)]
@@ -180,7 +189,7 @@ def medir_una(nombre, ruta_audio, salida, vad):
     cpu = (medidor.cpu() - cpu0) / segundos / os.cpu_count() * 100
     medidor.cerrar()
 
-    nombre += "+vad" if vad else ""
+    nombre += ("+vad" if vad else "") + ("+glosario" if glosario else "")
     salida.mkdir(parents=True, exist_ok=True)
     (salida / f"{nombre}.txt").write_text("\n".join(t for _, t in segmentos), encoding="utf-8")
     (salida / f"{nombre}.minutos.txt").write_text(
@@ -196,15 +205,16 @@ def medir_una(nombre, ruta_audio, salida, vad):
     (salida / f"{nombre}.json").write_text(json.dumps(resultado, indent=2), encoding="utf-8")
 
 
-def medir(audio, salida, solo, vad):
+def medir(audio, salida, solo, vad, glosario=None):
     """Corre las configuraciones de a una: en paralelo se robarían recursos y falsearían los números."""
     fallos = 0
     for nombre in solo or CONFIGS:
-        final = nombre + ("+vad" if vad else "")
+        final = nombre + ("+vad" if vad else "") + ("+glosario" if glosario else "")
         print(f"-> {final}", flush=True)
         (salida / f"{final}.json").unlink(missing_ok=True)
         r = subprocess.run(
-            [sys.executable, __file__, "_una", nombre, str(audio), str(salida)] + (["--vad"] if vad else []),
+            [sys.executable, __file__, "_una", nombre, str(audio), str(salida)]
+            + (["--vad"] if vad else []) + (["--glosario", str(glosario)] if glosario else []),
             capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode:
             fallos += 1
@@ -251,6 +261,7 @@ def main():
     m.add_argument("--salida", type=Path, default=DATOS / "resultados")
     m.add_argument("--vad", action="store_true", help="cortar antes en los silencios")
     m.add_argument("--solo", nargs="+", choices=CONFIGS)
+    m.add_argument("--glosario", type=Path, help="archivo con un término por línea")
     c = sub.add_parser("precision")
     c.add_argument("--referencia", type=Path, default=DATOS / "referencia.txt")
     c.add_argument("--salida", type=Path, default=DATOS / "resultados")
@@ -259,15 +270,16 @@ def main():
     u.add_argument("audio", type=Path)
     u.add_argument("salida", type=Path)
     u.add_argument("--vad", action="store_true")
+    u.add_argument("--glosario", type=Path)
     a = p.parse_args()
     if a.cmd == "recortar":
         recortar(a.origen, a_segundos(a.inicio), a.duracion, a.destino)
     elif a.cmd == "medir":
-        sys.exit(1 if medir(a.audio, a.salida, a.solo, a.vad) else 0)
+        sys.exit(1 if medir(a.audio, a.salida, a.solo, a.vad, a.glosario) else 0)
     elif a.cmd == "precision":
         precision(a.referencia, a.salida)
     else:
-        medir_una(a.nombre, a.audio, a.salida, a.vad)
+        medir_una(a.nombre, a.audio, a.salida, a.vad, a.glosario)
 
 
 if __name__ == "__main__":

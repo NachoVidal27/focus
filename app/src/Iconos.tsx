@@ -26,6 +26,7 @@ export const IconoVolver = () => <Icono tam={16} trazo={2}><path d="M15 18l-6-6 
 export const IconoSeguir = () => <Icono trazo={2}><path d="M9 18l6-6-6-6" /></Icono>;
 export const IconoBuscar = () => <Icono tam={16} trazo={2}><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></Icono>;
 export const IconoListo = () => <Icono trazo={2.2}><path d="M20 6L9 17l-5-5" /></Icono>;
+export const IconoMas = () => <Icono tam={14} trazo={2.4}><path d="M12 5v14M5 12h14" /></Icono>;
 export const IconoCerrar = () => <Icono tam={14} trazo={2.2}><path d="M18 6L6 18M6 6l12 12" /></Icono>;
 
 // ---------- botonera y marcas ----------

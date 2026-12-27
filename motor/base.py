@@ -1,7 +1,8 @@
 """Acceso del motor a la base SQLite (decisión 0003).
 
 El motor solo ESCRIBE sus tablas: transcripciones, segmentos, pausas, resumenes, temas, lotes, gastos,
-preguntas, cuestionarios, fragmentos, chats, chat_mensajes y aprendido. Las demás (clases, marcas, ajustes, respuestas, votos...) las escribe la app.
+preguntas, cuestionarios, fragmentos, chats, chat_mensajes, aprendido, materiales, material_fragmentos y terminos_sugeridos.
+Las demás (clases, marcas, ajustes, respuestas, votos, glosario...) las escribe la app.
 La estructura (db/migraciones) la aplica la app al arrancar; el motor solo se conecta.
 """
 import json
@@ -14,7 +15,8 @@ from pathlib import Path
 MIGRACIONES = Path(__file__).parent.parent / "db" / "migraciones"
 TABLAS = {"clases", "transcripciones", "segmentos", "marcas", "pausas", "ajustes", "resumenes", "temas", "lotes", "gastos",
           "preguntas", "cuestionarios", "respuestas", "votos", "materias", "eventos",
-          "fragmentos", "chats", "chat_mensajes", "aprendido"}
+          "fragmentos", "chats", "chat_mensajes", "aprendido", "materiales", "material_fragmentos", "terminos_sugeridos",
+          "glosario"}
 TOPE_USD = 5.0  # tope mensual si el usuario no eligió otro (la app usa el mismo valor en base.ts)
 
 
@@ -311,6 +313,113 @@ class Base:
                 self.con.execute("INSERT INTO aprendido (materia, titulo, puntos, fecha) VALUES (?, ?, ?, ?)",
                                  (materia, titulo, json.dumps(puntos, ensure_ascii=False), ahora()))
             self.con.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+
+    # ---------- glosario y material (decisión 0011) ----------
+
+    def glosario(self, materia):
+        """Los términos en uso, en el orden en que se agregaron."""
+        return [f["termino"] for f in self._filas(
+            "SELECT termino FROM glosario WHERE materia = ? AND en_uso ORDER BY id", materia)]
+
+    def materias(self):
+        return [f["nombre"] for f in self._filas("SELECT nombre FROM materias")]
+
+    def crear_material(self, materia, tipo, nombre, formato):
+        with self.candado:
+            return self.con.execute(
+                "INSERT INTO materiales (materia, tipo, nombre, formato, estado, agregado) VALUES (?, ?, ?, ?, 'leyendo', ?)",
+                (materia, tipo, nombre, formato, ahora())).lastrowid
+
+    def material(self, material_id):
+        filas = self._filas("SELECT * FROM materiales WHERE id = ?", material_id)
+        return filas[0] if filas else None
+
+    def materiales_leyendo(self):
+        return self._filas("SELECT * FROM materiales WHERE estado = 'leyendo' ORDER BY id")
+
+    def archivo_de_material(self, material_id, archivo):
+        self._guardar("UPDATE materiales SET archivo = ? WHERE id = ?", archivo, material_id)
+
+    def estado_material(self, material_id, estado, error=None):
+        self._guardar("UPDATE materiales SET estado = ?, error = ? WHERE id = ?", estado, error, material_id)
+
+    _FRAGMENTO = "INSERT INTO material_fragmentos (material_id, pagina, texto) VALUES (?, ?, ?)"
+
+    def guardar_lectura(self, material_id, paginas, faltan, fragmentos):
+        """Lo que se leyó del archivo, de una vez. fragmentos: [(página, texto)]"""
+        with self._todo_o_nada():
+            self.con.execute("DELETE FROM material_fragmentos WHERE material_id = ?", (material_id,))
+            self.con.executemany(self._FRAGMENTO, [(material_id, *f) for f in fragmentos])
+            self.con.execute("UPDATE materiales SET estado = 'listo', error = NULL, paginas = ?, faltan = ? WHERE id = ?",
+                             (paginas, json.dumps(faltan), material_id))
+
+    def guardar_leidas(self, material_id, leidas, faltan, fragmentos):
+        """Las páginas que leyó Claude reemplazan lo poco que se había podido leer de ellas."""
+        with self._todo_o_nada():
+            self.con.executemany("DELETE FROM material_fragmentos WHERE material_id = ? AND pagina = ?",
+                                 [(material_id, n) for n in leidas])
+            self.con.executemany(self._FRAGMENTO, [(material_id, *f) for f in fragmentos])
+            # con texto nuevo puede haber términos nuevos
+            self.con.execute("UPDATE materiales SET faltan = ?, sugerido = 0 WHERE id = ?", (json.dumps(faltan), material_id))
+
+    def borrar_material(self, material_id):
+        self._guardar("DELETE FROM materiales WHERE id = ?", material_id)
+
+    def materiales_sin_sugerir(self):
+        """Material académico ya leído, con texto, donde todavía no se buscaron términos."""
+        return self._filas(
+            """SELECT * FROM materiales m WHERE tipo = 'academico' AND estado = 'listo' AND NOT sugerido
+                  AND EXISTS (SELECT 1 FROM material_fragmentos f WHERE f.material_id = m.id) ORDER BY id""")
+
+    def textos_de_material(self, material_id):
+        return [f["texto"] for f in self._filas(
+            "SELECT texto FROM material_fragmentos WHERE material_id = ? ORDER BY pagina, id", material_id)]
+
+    def terminos_vistos(self, materia):
+        """En uso, descartados o todavía sugeridos: no hace falta volver a proponerlos."""
+        return [f["termino"] for f in self._filas(
+            """SELECT termino FROM glosario WHERE materia = ?
+                UNION SELECT s.termino FROM terminos_sugeridos s JOIN materiales m ON m.id = s.material_id WHERE m.materia = ?""",
+            materia, materia)]
+
+    def guardar_sugeridos(self, material_id, terminos):
+        with self._todo_o_nada():
+            self.con.executemany("INSERT OR IGNORE INTO terminos_sugeridos (material_id, termino) VALUES (?, ?)",
+                                 [(material_id, t) for t in terminos])
+            self.con.execute("UPDATE materiales SET sugerido = 1 WHERE id = ?", (material_id,))
+
+    def material_sin_huellas(self, modelo, cuantos):
+        return self._filas("SELECT id, texto FROM material_fragmentos WHERE modelo IS NOT ? ORDER BY id LIMIT ?", modelo, cuantos)
+
+    def guardar_huellas_material(self, modelo, filas):
+        with self._todo_o_nada():
+            self.con.executemany("UPDATE material_fragmentos SET modelo = ?, huella = ? WHERE id = ?",
+                                 [(modelo, huella, i) for i, huella in filas])
+
+    def huellas_material(self, modelo, materia, tipo):
+        return self._filas(
+            """SELECT f.id, f.huella FROM material_fragmentos f JOIN materiales m ON m.id = f.material_id
+                WHERE f.modelo = ? AND m.materia = ? AND m.tipo = ?""", modelo, materia, tipo)
+
+    def material_con_palabras(self, consulta, materia, tipo, cuantos):
+        return [f["id"] for f in self._filas(
+            """SELECT f.id FROM material_palabras p JOIN material_fragmentos f ON f.id = p.rowid
+                 JOIN materiales m ON m.id = f.material_id
+                WHERE material_palabras MATCH ? AND m.materia = ? AND m.tipo = ? ORDER BY p.rank LIMIT ?""",
+            consulta, materia, tipo, cuantos)]
+
+    def fragmentos_de_material(self, ids):
+        """Los elegidos, en el orden del archivo."""
+        return self._filas(
+            f"""SELECT f.material_id, f.pagina, f.texto, m.nombre, m.tipo, m.formato
+                  FROM material_fragmentos f JOIN materiales m ON m.id = f.material_id
+                 WHERE f.id IN ({', '.join('?' * len(ids))}) ORDER BY m.tipo, m.id, f.pagina, f.id""", *ids)
+
+    def primeros_de_evaluaciones(self, materia, cuantos):
+        """El principio de cada evaluación, la última que se agregó primero."""
+        return [f["id"] for f in self._filas(
+            """SELECT min(f.id) AS id FROM material_fragmentos f JOIN materiales m ON m.id = f.material_id
+                WHERE m.materia = ? AND m.tipo = 'evaluacion' GROUP BY m.id ORDER BY m.id DESC LIMIT ?""", materia, cuantos)]
 
     # ---------- Telegram (decisión 0009) ----------
 

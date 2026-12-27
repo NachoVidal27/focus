@@ -69,6 +69,9 @@ Vidrio: Mica (ventana) y Acrylic (botonera, avisos, chat) de Windows 11.
 | Opción de respuesta | 56 px, letra en cuadrado de 28 px |
 | Selector con radio | 60 px, borde 2 px en acento al elegir |
 | Interruptor | 42 × 24 px |
+| Pestañas de una materia | selector de 44 px con el número de elementos al lado del nombre |
+| Fila de archivo | 60 px, formato en cuadro de 42 × 26 px; avisos en el color de acento |
+| Término del glosario | 34 px, radio 9 px; los sugeridos van solo con borde |
 | Botonera flotante | píldora, botones de 44 px solo icono, se atenúa sin mouse |
 | Aviso | 340 px, abajo a la derecha |
 | Botón "Preguntar" | 52 px redondo; chat de 380 × 470 px, o de 440 px y todo el alto al agrandarlo |
@@ -81,6 +84,6 @@ Vidrio: Mica (ventana) y Acrylic (botonera, avisos, chat) de Windows 11.
 
 ## Pantallas del mockup
 
-Panel inicial · Iniciar sesión de clase · Durante la clase · Biblioteca (clase y tema) · Transcripción · Cuestionario de estudio · Simulacro y resultado · Calendario · Configuración · Primer uso · Estados especiales · Modo claro (panel, biblioteca, tema).
+Panel inicial · Iniciar sesión de clase · Durante la clase · Biblioteca (clase y tema) · Transcripción · Cuestionario de estudio · Simulacro y resultado · Calendario · Configuración · Primer uso · Estados especiales · Material y glosario de la materia · Modo claro (panel, biblioteca, tema).
 
-Sin diseñar todavía: mensajes de Telegram y material docente.
+Sin diseñar todavía: mensajes de Telegram.

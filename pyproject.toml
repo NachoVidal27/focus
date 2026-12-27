@@ -16,6 +16,7 @@ dependencies = [
     "keyring>=25.7.0",
     "huggingface-hub>=2.8.0",
     "tokenizers>=0.23.3",
+    "pypdfium2>=5.16.0",
 ]
 
 [tool.uv]

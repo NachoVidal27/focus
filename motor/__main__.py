@@ -4,7 +4,7 @@ La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes 
 
   {"cmd": "apps"}                                      -> {"evento": "apps", "apps": [{pid, nombre, sonando}]}
   {"cmd": "iniciar", "clase_id": 3, "app": "Zoom.exe"} -> eventos "estado", "texto", "aviso", "progreso"
-     (en lugar de "app" puede ir "pid"; opcional "glosario": "términos de la materia")
+     (en lugar de "app" puede ir "pid". El glosario de la materia lo lee de la base)
      (evento "app" {clase_id, abierta, segundo}: la app se cerró o volvió en plena clase)
   {"cmd": "sesion"}                                    -> evento "sesion": la clase en curso, si hay
      {clase_id, estado, app, segundo, pausa_s, cerrada_s, callada, preguntas}, o {clase_id: null}
@@ -23,6 +23,10 @@ La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes 
       error {mensaje}. Con una clase en curso responde error: el chat vuelve al terminar)
   {"cmd": "chat_nueva", "materia": "Redes"}            -> cierra la conversación y guarda lo aprendido: evento
      "aprendido" {materia, estado: resumiendo | listo | pendiente, mensaje}
+  {"cmd": "material", "accion": "agregar", "materia": "Redes", "tipo": "evaluacion", "rutas": ["C:/..."]}
+     -> eventos "material" {materia, id, hechas, total}: algo cambió, hay que volver a leer la lista (hechas y total
+        solo mientras lee). tipo: evaluacion | academico
+     (con "id": accion quitar, abrir (con el programa de Windows) o leer (Claude lee las páginas escaneadas))
   {"cmd": "clave"}                                     -> evento "clave" {estado: guardada | falta}
      (con "valor": la comprueba, la guarda en Windows y responde guardada | rechazada)
   {"cmd": "telegram", "accion": "estado"}              -> evento "telegram" {estado, mensaje, bot, codigo}
@@ -44,6 +48,7 @@ from .audio import apps_con_audio, buscar_app
 from .base import Base, crear_base
 from .busqueda import Huellas
 from .chat import Chat
+from .material import Lector
 from .preguntas import Preguntador
 from .protocolo import emitir
 from .resumen import Resumidor
@@ -87,6 +92,9 @@ def main():
     preguntador.start()
     resumidor = Resumidor(base, al_tener_temas=preguntador.pedir)
     resumidor.start()
+
+    lector = Lector(base, a.base.parent / "material")
+    lector.start()
 
     def nueva_sesion(clase_id, **extra):
         return Sesion(base, clase_id, carpeta_audio / f"clase-{clase_id}.wav", a.modelos, a.dispositivo,
@@ -133,7 +141,7 @@ def main():
                                mensaje=f"No encontré {orden.get('app') or 'Zoom'} abierto.")
                     else:
                         chat.empieza_clase()
-                        sesion = nueva_sesion(clase_id, pid=pid, app=app, glosario=orden.get("glosario"))
+                        sesion = nueva_sesion(clase_id, pid=pid, app=app)
                         sesion.start()
             elif cmd == "sesion":
                 viva = sesion is not None and sesion.is_alive()
@@ -173,6 +181,8 @@ def main():
                 chat.preguntar(orden["materia"], orden["pregunta"], orden.get("clase_id"))
             elif cmd == "chat_nueva":
                 chat.nueva(orden["materia"])
+            elif cmd == "material":
+                lector.pedir(orden)
             elif cmd == "clave":
                 if valor := (orden.get("valor") or "").strip():
                     resumidor.cargar_clave(valor)

@@ -9,6 +9,7 @@ Las piezas de audio están en motor/audio.py: este script y la app usan las mism
 """
 import argparse
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -59,7 +60,7 @@ def transcribir(a):
     else:
         pid, nombre = elegir_app(a.app)
     print(f"Cargando Whisper {a.modelo} en {a.dispositivo}...", flush=True)
-    glosario = a.glosario.read_text(encoding="utf-8").strip() if a.glosario else None
+    glosario = [t.strip() for t in re.split(r"[,\n]", a.glosario.read_text(encoding="utf-8")) if t.strip()] if a.glosario else []
     transcriptor = Transcriptor(MODELOS / f"openvino-{a.modelo}-int8", a.dispositivo, glosario)
     print(f"Modelo listo en {transcriptor.carga_s:.1f} s.")
 
@@ -116,7 +117,7 @@ def main():
     t.add_argument("--segundos", type=float, help="terminar solo después de este tiempo")
     t.add_argument("--modelo", default="small", choices=["small", "large-v3-turbo"])
     t.add_argument("--dispositivo", default="GPU.0", help="GPU.0 = Iris Xe, CPU = procesador")
-    t.add_argument("--glosario", type=Path, help="archivo de texto con términos de la materia")
+    t.add_argument("--glosario", type=Path, help="archivo de texto con términos de la materia, separados por comas o renglones")
     a = p.parse_args()
     if a.cmd == "apps":
         mostrar_apps(apps_con_audio())

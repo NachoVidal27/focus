@@ -547,3 +547,36 @@ button.pastilla-color:hover, button.bloque:hover { background: color-mix(in srgb
   .ventana:has(> .chat.alto) main { padding-right: 492px; }
   .ventana:has(> .chat.alto) .lineas { padding-right: 0; }
 }
+
+/* ---------- material y glosario (decisión 0011) ---------- */
+.pestanas { align-self: flex-start; }
+.pestanas small { margin-left: 7px; font-size: 12px; color: var(--ayuda); font-variant-numeric: tabular-nums; }
+main > .bajo-titulo { margin-top: 0; }
+.grupo-material { container-type: inline-size; display: flex; flex-direction: column; gap: 12px; }
+.grupo-material + .grupo-material { margin-top: 10px; }
+.grupo-material header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.grupo-material header button { flex-shrink: 0; }
+.grupo-material header p { margin-top: 3px; }
+.fila-archivo { display: flex; align-items: center; gap: 8px; min-height: 60px; padding-right: 10px; border-radius: 12px; background: var(--tarjeta); border: 1px solid var(--borde); transition: background 0.15s; }
+.fila-archivo:has(.abrir-archivo:hover) { background: var(--activo); }
+.fila-archivo > .secundario { flex-shrink: 0; }
+.abrir-archivo { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 14px; padding: 9px 6px 9px 16px; border-radius: 12px; text-align: left; }
+.fila-archivo b { font-size: 15px; white-space: nowrap; }
+.fila-archivo small { margin-top: 1px; font-size: 13px; color: var(--secundario); }
+.fila-archivo small.falta { color: var(--acento-texto); }
+.formato { width: 42px; height: 26px; flex-shrink: 0; display: grid; place-items: center; border-radius: 7px; background: var(--activo); font-size: 11px; font-weight: 700; color: var(--secundario); }
+.quitar { width: 44px; height: 44px; flex-shrink: 0; display: grid; place-items: center; border-radius: 10px; color: var(--ayuda); }
+.quitar:hover, .termino button:hover { background: var(--activo); color: var(--texto); }
+@container (max-width: 700px) { .costo { display: none; } } /* con el chat al lado no entra */
+.glosario { display: flex; flex-direction: column; gap: 14px; }
+.glosario .ayuda { margin-top: 2px; }
+.glosario .en-linea { max-width: 560px; margin-top: 0; }
+.sugerencias { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acento) 40%, transparent); }
+.terminos { display: flex; flex-wrap: wrap; gap: 8px; }
+.termino { display: inline-flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 5px 0 12px; border-radius: 9px; background: var(--activo); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.termino button { width: 28px; height: 28px; flex-shrink: 0; display: grid; place-items: center; border-radius: 7px; color: var(--secundario); }
+.termino.sugerido { background: none; box-shadow: inset 0 0 0 1px var(--fuerte); }
+.termino .si { color: var(--acento-texto); }
+.uso { display: flex; align-items: center; gap: 12px; }
+.uso .medidor { flex: 1; max-width: 220px; margin: 0; }
+.uso .ayuda { margin: 0; }

@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import anthropic
 
-from . import claude
+from . import busqueda, claude
 from .protocolo import emitir
 from .resumen import TopeAlcanzado, cobro, frenar_si_pasa
 
@@ -23,6 +23,7 @@ POR_TEMA = 4
 POR_AVISO = 2
 MIRAR_CADA_S = 5      # cada cuánto se mira si ya toca preguntar
 REINTENTAR_S = 60     # espera después de un error pasajero (internet, Claude saturado)
+EVALUACIONES = 3      # fragmentos de parciales anteriores que ve Claude, como ejemplo de estilo (decisión 0011)
 MINIMO_LETRAS = 600   # menos que esto (~1 minuto de voz) no da para preguntar: ni se le pide a Claude
 
 
@@ -79,6 +80,14 @@ class Preguntador(threading.Thread):
     def _gustos(self, materia):
         return {"gustaron": self.base.votadas(materia, 1), "no_gustaron": self.base.votadas(materia, -1)}
 
+    def _evaluaciones(self, materia, tema=None):
+        """Lo que se tomó sobre ese tema o, si no hay nada, el principio de las últimas evaluaciones. Se busca
+        solo por palabras: el modelo de búsqueda es del hilo del chat, y durante una clase no se carga."""
+        consulta = busqueda.consulta_palabras(tema) if tema else None
+        ids = self.base.material_con_palabras(consulta, materia, "evaluacion", EVALUACIONES) if consulta else []
+        ids = ids or self.base.primeros_de_evaluaciones(materia, EVALUACIONES)
+        return [f["texto"] for f in self.base.fragmentos_de_material(ids)] if ids else []
+
     # ---------- durante la clase ----------
 
     def mirar_clase(self):
@@ -122,7 +131,8 @@ class Preguntador(threading.Thread):
             raise claude.SinClave()
         materia = self.base.materia(clase_id)
         hechas = [p["enunciado"] for p in self.base.preguntas(clase_id)]
-        pedido = claude.pedido_preguntas(materia, None, tramo, POR_AVISO, hechas, **self._gustos(materia))
+        pedido = claude.pedido_preguntas(materia, None, tramo, POR_AVISO, hechas, **self._gustos(materia),
+                                         evaluaciones=self._evaluaciones(materia))
         frenar_si_pasa(self.base, claude.estimar(pedido))
         return claude.leer_preguntas(self._pedir_a_claude(cliente, clase_id, pedido), tramo, POR_AVISO)
 
@@ -176,7 +186,8 @@ class Preguntador(threading.Thread):
         for t in temas:
             tramo = [s for s in segmentos if s[0] >= t["inicio_s"] and (t["fin_s"] is None or s[0] < t["fin_s"])]
             hechas = [p["enunciado"] for p in previas if p["tema_id"] == t["id"]]
-            pedidos.append((t["id"], tramo, claude.pedido_preguntas(materia, t["titulo"], tramo, POR_TEMA, hechas, **gustos)))
+            pedidos.append((t["id"], tramo, claude.pedido_preguntas(
+                materia, t["titulo"], tramo, POR_TEMA, hechas, **gustos, evaluaciones=self._evaluaciones(materia, t["titulo"]))))
         frenar_si_pasa(self.base, sum(claude.estimar(p) for *_, p in pedidos))
 
         def uno(datos):
