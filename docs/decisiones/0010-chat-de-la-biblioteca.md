@@ -76,6 +76,10 @@ Se compararon tres con 25 preguntas escritas con otras palabras, sobre los 87 fr
 - Solo usa la transcripción final, no la que sale en vivo.
 - Al liberar el modelo no vuelve toda la memoria: en la prueba quedaron unos 350 MB ocupados hasta cerrar la app.
 
+## Cambió después
+
+- Desde la decisión 0011 el chat también busca en el material que se carga en la materia.
+
 ## Pendiente
 
 - Probar con la clave de Claude y clases reales: las respuestas se probaron con un Claude simulado.

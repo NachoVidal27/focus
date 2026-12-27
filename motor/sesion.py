@@ -31,12 +31,11 @@ class Sesion(threading.Thread):
     AVISO_FIN_S = 3 * 60
     MIRAR_APP_CADA_S = 1
 
-    def __init__(self, base, clase_id, ruta_audio, modelos, dispositivo, pid=None, app=None, glosario=None,
-                 al_terminar=None):
+    def __init__(self, base, clase_id, ruta_audio, modelos, dispositivo, pid=None, app=None, al_terminar=None):
         super().__init__(daemon=True, name=f"clase-{clase_id}")
         self.base, self.clase_id, self.ruta_audio = base, clase_id, ruta_audio
         self.modelos, self.dispositivo = modelos, dispositivo
-        self.pid, self.app, self.glosario = pid, app, glosario
+        self.pid, self.app = pid, app
         self.al_terminar = al_terminar  # a quién avisarle cuando está la transcripción final
         self.parar = threading.Event()
         self.audio_cerrado = threading.Event()  # el WAV ya quedó completo en disco
@@ -47,6 +46,11 @@ class Sesion(threading.Thread):
         self.cerrada_desde = None  # segundo de la clase en que se cerró la app
         self.termina_en = None     # segundos que faltan para terminarla por silencio, cuando ya se avisó
         self.candado = threading.Lock()  # la pausa la piden las órdenes; el cierre de la app, este hilo
+
+    def _transcriptor(self, modelo):
+        """El glosario se lee cada vez: lo que se agregue durante la clase ya sirve para la pasada final."""
+        return Transcriptor(self.modelos / modelo, self.dispositivo, self.base.glosario(self.base.materia(self.clase_id)),
+                            self.base.idioma(self.clase_id))
 
     @property
     def grabando(self):
@@ -152,8 +156,7 @@ class Sesion(threading.Thread):
 
     def _en_vivo(self):
         self._estado("cargando")
-        transcriptor = Transcriptor(self.modelos / "openvino-small-int8", self.dispositivo, self.glosario,
-                                    self.base.idioma(self.clase_id))
+        transcriptor = self._transcriptor("openvino-small-int8")
         log.info("Modelo chico cargado en %.1f s", transcriptor.carga_s)
         escucha = Escucha(self.pid, self.ruta_audio)
         self.base.estado(self.clase_id, "grabando", audio=str(self.ruta_audio))
@@ -200,8 +203,7 @@ class Sesion(threading.Thread):
 
     def _post_clase(self):
         self._estado("procesando")
-        transcriptor = Transcriptor(self.modelos / "openvino-large-v3-turbo-int8", self.dispositivo, self.glosario,
-                                    self.base.idioma(self.clase_id))
+        transcriptor = self._transcriptor("openvino-large-v3-turbo-int8")
         log.info("Modelo grande cargado en %.1f s", transcriptor.carga_s)
         audio = leer_wav(self.ruta_audio)
         tramos = cortar_en_silencios(audio)

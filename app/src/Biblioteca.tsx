@@ -1,7 +1,7 @@
 // Biblioteca: las clases de una materia, los temas de una clase y el detalle de cada tema.
 // Cada nivel se abre en la misma ventana, para que ninguna pantalla quede cargada.
 import { useEffect, useRef, type ReactNode } from "react";
-import { numeroDe, type Cita, type Clase, type Cuestionario, type Gasto, type Marca, type Materia, type Pausa, type Resumen, type Segmento, type Tema } from "./base";
+import { numeroDe, type CitaClase, type Clase, type Cuestionario, type Gasto, type Marca, type Materia, type Pausa, type Resumen, type Segmento, type Tema } from "./base";
 import { dia, dolares, duracion, hora, mesActual, minuto, plural } from "./formato";
 import { IconoBiblioteca, IconoImportante, IconoListo, IconoRepasar, IconoSeguir, IconoVolver } from "./Iconos";
 import { contar, lineasDe, marcasEntre } from "./marcas";
@@ -40,7 +40,7 @@ type ListaProps = {
   clases: Clase[];
   materias: Materia[];
   materia: string | null; // null = todas
-  citas: Cita[]; // lo que está citando el chat
+  citas: CitaClase[]; // lo que está citando el chat
   abrir: (id: number) => void;
   iniciar: () => void;
 };
@@ -49,13 +49,17 @@ export function ListaClases({ clases, materias, materia, citas, abrir, iniciar }
   const visibles = clases.filter((c) => materia === null || c.materia === materia);
   const citada = (id: number) => citas.some((c) => c.clase_id === id);
   const lista = useMostrarCitada(visibles.find((c) => citada(c.id))?.id);
+  // en una materia, el título está arriba de las pestañas (Material.tsx)
+  const titulo = materia === null && (
+    <div>
+      <div className="etiqueta">Biblioteca</div>
+      <h1>Tus clases</h1>
+    </div>
+  );
   if (visibles.length === 0)
     return (
       <>
-        <div>
-          <div className="etiqueta">Biblioteca</div>
-          <h1>Tus clases</h1>
-        </div>
+        {titulo}
         <section className="tarjeta estado">
           <div className="icono-estado"><IconoBiblioteca tam={26} /></div>
           <h2>Todavía no hay clases</h2>
@@ -66,13 +70,10 @@ export function ListaClases({ clases, materias, materia, citas, abrir, iniciar }
     );
   return (
     <>
-      <div>
-        <div className="etiqueta">Biblioteca</div>
-        <h1>{materia ?? "Tus clases"}</h1>
-        <div className="bajo-titulo">
-          <p>{plural(visibles.length, "clase", "clases")}</p>
-          <button className="primario" onClick={iniciar}>Iniciar sesión de clase</button>
-        </div>
+      {titulo}
+      <div className="bajo-titulo">
+        <p>{plural(visibles.length, "clase", "clases")}</p>
+        <button className="primario" onClick={iniciar}>Iniciar sesión de clase</button>
       </div>
       <ul className="filas" ref={lista}>
         {visibles.map((c) => (
@@ -101,7 +102,7 @@ export function ListaClases({ clases, materias, materia, citas, abrir, iniciar }
 type ClaseProps = {
   abierta: Abierta;
   numero: number;
-  citas: Cita[]; // lo que está citando el chat
+  citas: CitaClase[]; // lo que está citando el chat
   progreso: number | null; // porcentaje de la transcripción final, si se está haciendo ahora
   hayClave: boolean;
   gasto: Gasto | null;

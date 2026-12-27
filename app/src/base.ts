@@ -1,8 +1,8 @@
 // Lectura de la base SQLite desde la ventana (decisión 0003).
-// La app solo ESCRIBE clases, marcas, ajustes, materias, horarios, eventos, fechas_descartadas, avisos, respuestas y votos;
+// La app solo ESCRIBE clases, marcas, ajustes, materias, horarios, eventos, fechas_descartadas, avisos, respuestas, votos y glosario;
 // todas las demás las escribe el motor.
 import Database from "@tauri-apps/plugin-sql";
-import type { Cita, RespuestaTelegram } from "./motor";
+import type { Cita, CitaClase, RespuestaTelegram } from "./motor";
 
 let conexion: Promise<Database> | null = null;
 const base = () => (conexion ??= Database.load("sqlite:focus.db"));
@@ -416,7 +416,7 @@ export async function votar(preguntaId: number, valor: 1 | -1 | null) {
 
 // ---------- chat (decisión 0010) ----------
 
-export type { Cita };
+export type { Cita, CitaClase };
 export type MensajeChat = { rol: "user" | "assistant"; texto: string; citas: Cita[] };
 export type Aprendido = { id: number; titulo: string; fecha: string; puntos: { texto: string; cita: Cita | null }[] };
 
@@ -436,6 +436,59 @@ export async function aprendidoDe(materia: string): Promise<Aprendido[]> {
     [materia],
   );
   return filas.map((f) => ({ ...f, puntos: JSON.parse(f.puntos) }));
+}
+
+// ---------- material y glosario (decisión 0011) ----------
+
+export type TipoMaterial = "evaluacion" | "academico";
+export type Material = {
+  id: number;
+  tipo: TipoMaterial;
+  nombre: string;
+  formato: "pdf" | "pptx" | "docx";
+  estado: "leyendo" | "listo" | "error";
+  paginas: number | null; // null: el archivo no lo dice, o todavía no se leyó
+  faltan: number[]; // las que son una imagen y no se pudieron leer
+  error: string | null;
+  agregado: string;
+};
+export type Sugerido = { termino: string; material: string };
+
+/** Lo que entra en el "texto previo" de Whisper, contando comas (el motor usa el mismo número en audio.py). */
+export const LETRAS_GLOSARIO = 420;
+
+export async function materialesDe(materia: string): Promise<Material[]> {
+  const filas = await (await base()).select<(Omit<Material, "faltan"> & { faltan: string })[]>(
+    "SELECT id, tipo, nombre, formato, estado, paginas, faltan, error, agregado FROM materiales WHERE materia = $1 ORDER BY id DESC",
+    [materia],
+  );
+  return filas.map((f) => ({ ...f, faltan: JSON.parse(f.faltan) }));
+}
+
+export async function glosarioDe(materia: string): Promise<string[]> {
+  const filas = await (await base()).select<{ termino: string }[]>("SELECT termino FROM glosario WHERE materia = $1 AND en_uso ORDER BY id", [materia]);
+  return filas.map((f) => f.termino);
+}
+
+/** Los que propuso Claude y todavía no se agregaron ni se descartaron. */
+export async function sugeridosDe(materia: string): Promise<Sugerido[]> {
+  return (await base()).select<Sugerido[]>(
+    `SELECT s.termino, m.nombre AS material FROM terminos_sugeridos s JOIN materiales m ON m.id = s.material_id
+      WHERE m.materia = $1 AND NOT EXISTS (SELECT 1 FROM glosario g WHERE g.materia = m.materia AND g.termino = s.termino)
+      GROUP BY s.termino ORDER BY min(s.id)`,
+    [materia],
+  );
+}
+
+/** enUso false: lo sacó o lo descartó. Queda anotado para no volver a sugerirlo. */
+export async function guardarTerminos(materia: string, terminos: string[], enUso: boolean) {
+  const db = await base();
+  for (const t of terminos)
+    await db.execute(
+      `INSERT INTO glosario (materia, termino, en_uso) VALUES ($1, $2, $3)
+       ON CONFLICT (materia, termino) DO UPDATE SET termino = excluded.termino, en_uso = excluded.en_uso`,
+      [materia, t, enUso ? 1 : 0],
+    );
 }
 
 /** Número de clase dentro de su materia: la primera es la 1. */

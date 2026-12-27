@@ -75,6 +75,12 @@ fn migraciones() -> Vec<Migration> {
             sql: include_str!("../../../db/migraciones/0007_chat.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 8,
+            description: "glosario y material por materia",
+            sql: include_str!("../../../db/migraciones/0008_material.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
@@ -201,6 +207,8 @@ pub fn run() {
         // dos copias tendrían dos motores escribiendo la misma base.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _carpeta| mostrar(app)))
         .plugin(tauri_plugin_notification::init())
+        // la ventana de Windows para elegir archivos
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![OCULTO])))
         .plugin(
             tauri_plugin_sql::Builder::default()

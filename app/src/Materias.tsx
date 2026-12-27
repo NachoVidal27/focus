@@ -85,7 +85,7 @@ function FilaMateria({ materia, horarios, semestre, hacer }: FilaProps) {
           <button className="secundario chico" onClick={() => setBorrando(true)}>Quitar</button>
         )}
       </div>
-      {borrando && <p className="ayuda">Sus clases grabadas quedan en la biblioteca; se borra su horario.</p>}
+      {borrando && <p className="ayuda">Sus clases grabadas quedan en la biblioteca y se borra su horario. Su material y su glosario se guardan: vuelven si la agregás con el mismo nombre.</p>}
       <div className="horarios">
         {horarios.map((h) => (
           <span key={h.id} className="chip horario">

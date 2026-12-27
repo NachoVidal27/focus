@@ -211,6 +211,20 @@ class Cortador:
         self.inicio += hasta
 
 
+LETRAS_GLOSARIO = 420  # Whisper mira 224 tokens de texto previo; la app no deja pasarse (base.ts usa el mismo número)
+
+
+def texto_glosario(terminos):
+    """Whisper recibe los términos como "texto previo", como si se acabaran de decir: así reconoce mejor siglas y
+    nombres. Si no entran todos quedan los primeros, porque de un texto largo Whisper descarta el principio."""
+    elegidos = []
+    for t in terminos:
+        if len(", ".join([*elegidos, t])) > LETRAS_GLOSARIO:
+            break
+        elegidos.append(t)
+    return f"Glosario: {', '.join(elegidos)}." if elegidos else None
+
+
 class Transcriptor:
     """Whisper con OpenVINO (decisión 0001): small en vivo, en la Iris Xe ("GPU.0").
 
@@ -219,14 +233,14 @@ class Transcriptor:
 
     REPETICIONES = 2  # una frase idéntica a las dos anteriores es Whisper trabado: se descarta
 
-    def __init__(self, carpeta, dispositivo, glosario=None, idioma="es"):
+    def __init__(self, carpeta, dispositivo, glosario=(), idioma="es"):
+        """glosario: lista de términos de la materia (decisión 0011)."""
         import openvino_genai
 
         t = time.perf_counter()
         self.modelo = openvino_genai.WhisperPipeline(str(carpeta), dispositivo)
         self.carga_s = time.perf_counter() - t
-        # El glosario se le pasa a Whisper como "texto previo": así reconoce mejor siglas y nombres.
-        self.glosario = glosario
+        self.glosario = texto_glosario(glosario)
         self.idioma = idioma
         self.ultimas = []  # las últimas frases, normalizadas, para detectar repeticiones
 

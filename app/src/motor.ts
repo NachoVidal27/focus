@@ -7,8 +7,10 @@ export type AppConAudio = { pid: number; nombre: string; sonando: boolean };
 
 export type RespuestaTelegram = { pregunta_id: number; elegida: number; acierto: boolean; fecha: string };
 
-/** Adónde lleva una cita del chat. inicio_s null: la clase entera, no un momento. */
-export type Cita = { clase_id: number; inicio_s: number | null };
+/** inicio_s null: la clase entera, no un momento. */
+export type CitaClase = { clase_id: number; inicio_s: number | null };
+/** Adónde lleva una cita del chat: a una clase, o a un archivo (el título ya dice la página). */
+export type Cita = CitaClase | { material_id: number; titulo: string };
 
 export type EventoMotor =
   | { evento: "listo"; version: number; pendientes: number[] }
@@ -36,13 +38,14 @@ export type EventoMotor =
   | { evento: "chat"; materia: string; estado: "listo"; texto: string; citas: Cita[] }
   | { evento: "chat"; materia: string; estado: "error"; mensaje: string }
   | { evento: "aprendido"; materia: string; estado: "resumiendo" | "listo" | "pendiente"; mensaje?: string }
+  | { evento: "material"; materia: string; id: number; hechas?: number; total?: number }
   | { evento: "clave"; estado: "guardada" | "falta" | "rechazada"; mensaje?: string }
   | { evento: "error"; clase_id?: number; mensaje: string }
   | { evento: "motor_cerrado" };
 
 export type OrdenMotor =
   | { cmd: "apps" }
-  | { cmd: "iniciar"; clase_id: number; app?: string; pid?: number; glosario?: string }
+  | { cmd: "iniciar"; clase_id: number; app?: string; pid?: number }
   | { cmd: "terminar" }
   | { cmd: "sesion" }
   | { cmd: "seguir" }
@@ -54,6 +57,8 @@ export type OrdenMotor =
   | { cmd: "telegram"; accion: "estado" | "conectar" | "desconectar" | "sincronizar" }
   | { cmd: "chat"; materia: string; pregunta: string; clase_id?: number }
   | { cmd: "chat_nueva"; materia: string }
+  | { cmd: "material"; accion: "agregar"; materia: string; tipo: "evaluacion" | "academico"; rutas: string[] }
+  | { cmd: "material"; accion: "abrir" | "leer" | "quitar"; id: number }
   | { cmd: "clave"; valor?: string };
 
 export const enviar = (orden: OrdenMotor) => invoke<void>("motor_enviar", { orden });

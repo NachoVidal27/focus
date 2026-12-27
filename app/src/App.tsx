@@ -12,11 +12,12 @@ import {
   avisarUnaVez, borrarClase, borrarEvento, crearClase, cuestionarioDe, descartarFecha, fechasPendientes, gastoDelMes, guardarAjuste, guardarEvento, guardarMarca,
   guardarRespuestasTelegram,
   leerAjustes, listarClases, listarEventos, listarHorarios, listarMaterias, marcasDe, numeroDe, pausasDe, preguntasPara, resumenDe, segmentos,
-  terminarClase, type Alcance, type Cita, type Clase, type FechaDetectada, type Gasto, type Idioma, type Pregunta,
+  terminarClase, type Alcance, type CitaClase, type Clase, type FechaDetectada, type Gasto, type Idioma, type Pregunta,
 } from "./base";
 import { abrirAviso, cerrarAviso, escucharAviso, type AccionAviso } from "./canalAviso";
 import { Calendario, FormEvento, type Agenda, type Borrador } from "./Calendario";
 import { diasHasta, fechaDe, leerDias, recordatoriosDeAhora } from "./fechas";
+import { PantallaMateria, type Pestana } from "./Material";
 import { MateriasYHorarios, Recordatorios } from "./Materias";
 import { Panel } from "./Panel";
 import {
@@ -37,7 +38,7 @@ type Fase = "inicio" | "cargando" | "grabando" | "procesando";
 type Vista =
   | { tipo: "panel" }
   | { tipo: "calendario" }
-  | { tipo: "lista"; materia: string | null }
+  | { tipo: "lista"; materia: string | null; pestana?: Pestana }
   | { tipo: "clase"; id: number }
   | { tipo: "tema"; id: number; indice: number }
   | { tipo: "transcripcion"; id: number; segundo?: number }
@@ -57,7 +58,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   const [vista, setVista] = useState<Vista>(PANEL);
   const [agenda, setAgenda] = useState<Agenda>(SIN_AGENDA);
   const [ajustes, setAjustes] = useState<Record<string, string>>({});
-  const [citas, setCitas] = useState<Cita[]>([]); // las que marca el chat en la biblioteca
+  const [citas, setCitas] = useState<CitaClase[]>([]); // las que marca el chat en la biblioteca
   const [borrador, setBorrador] = useState<Borrador | null>(null);
   const [conWindows, setConWindows] = useState<boolean | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -517,6 +518,10 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   // (sale de la lista de clases y no de la abierta, que tarda en cargar: el panel se cerraría al tocar una cita)
   const claseChat = clases.find((c) => c.id === claseVista);
   const materiaChat = vista.tipo === "lista" ? vista.materia : (claseChat?.materia ?? null);
+  const listaClases = (materia: string | null) => (
+    <ListaClases clases={clases} materias={materias} materia={materia} citas={citas}
+      abrir={(id) => setVista({ tipo: "clase", id })} iniciar={() => (materia === null ? setVista({ tipo: "iniciar" }) : iniciarDesde(materia))} />
+  );
   const enVivo = fase === "cargando" || fase === "grabando";
   const usado = gasto ? gasto.gastado + gasto.reservado : 0;
 
@@ -541,7 +546,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
           <Item activo={vista.tipo === "configuracion"} abrir={() => ir({ tipo: "configuracion" })}><IconoConfiguracion />Configuración</Item>
         </nav>
 
-        <main key={JSON.stringify(vista)}>
+        <main key={JSON.stringify(vista.tipo === "lista" ? { ...vista, pestana: undefined } : vista)}>
           {error && (
             <div className="aviso mal" role="alert">
               <span>{error}</span>
@@ -566,10 +571,13 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
             <Calendario agenda={agenda} nombreDeClase={nombreDeClase} diasAviso={diasAviso} conTelegram={telegram?.estado === "conectado"} editar={setBorrador} descartar={descartar}
               abrirHorarios={abrirHorarios} />
           )}
-          {vista.tipo === "lista" && (
-            <ListaClases clases={clases} materias={materias} materia={vista.materia} citas={citas}
-              abrir={(id) => setVista({ tipo: "clase", id })} iniciar={() => setVista({ tipo: "iniciar" })} />
-          )}
+          {vista.tipo === "lista" && (vista.materia === null ? listaClases(null) : (
+            <PantallaMateria materia={vista.materia} pestana={vista.pestana ?? "clases"} cambiar={(pestana) => setVista({ ...vista, pestana })}
+              cuantasClases={clases.filter((c) => c.materia === vista.materia).length} hayClave={clave.estado === "guardada"}
+              alGastar={refrescarGasto} error={mostrarError}>
+              {listaClases(vista.materia)}
+            </PantallaMateria>
+          ))}
           {vista.tipo === "clase" && abiertaVista && (
             <VistaClase
               abierta={abiertaVista}
@@ -663,7 +671,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
         <Chat materia={materiaChat} clase={claseChat ? { id: claseChat.id, numero: numeroDe(claseChat, clases) } : null}
           numeroDeClase={(id) => { const c = clases.find((x) => x.id === id); return c ? numeroDe(c, clases) : 0; }}
           hayClave={clave.estado === "guardada"} enClase={enVivo}
-          verCita={(c) => setVista(c.inicio_s === null ? { tipo: "clase", id: c.clase_id } : { tipo: "transcripcion", id: c.clase_id, segundo: c.inicio_s })}
+          verCita={(c) => "material_id" in c ? enviar({ cmd: "material", accion: "abrir", id: c.material_id }).catch(mostrarError)
+            : setVista(c.inicio_s === null ? { tipo: "clase", id: c.clase_id } : { tipo: "transcripcion", id: c.clase_id, segundo: c.inicio_s })}
           iluminar={setCitas} alto={ajustes.chat_alto === "1"}
           cambiarAlto={(alto) => guardarAjuste("chat_alto", alto ? "1" : "0").then(refrescarAjustes).catch(mostrarError)}
           abrirConfiguracion={() => setVista({ tipo: "configuracion" })} alGastar={refrescarGasto} />
