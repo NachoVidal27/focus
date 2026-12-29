@@ -119,6 +119,11 @@ class Base:
             ).fetchall()
         return [(f["clase_id"], Path(f["audio"])) for f in filas if f["audio"] and Path(f["audio"]).exists()]
 
+    def audios_sin_transcribir(self):
+        """Los WAV que no se pueden borrar todavía. Los de una clase con error sí: ya se intentó."""
+        return {Path(f["audio"]) for f in self._filas(
+            "SELECT audio FROM transcripciones WHERE estado IN ('grabando', 'procesando') AND audio IS NOT NULL")}
+
     # ---------- resúmenes (decisión 0004) ----------
 
     def materia(self, clase_id):
