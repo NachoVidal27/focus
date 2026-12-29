@@ -225,21 +225,32 @@ def texto_glosario(terminos):
     return f"Glosario: {', '.join(elegidos)}." if elegidos else None
 
 
+def elegir_dispositivo():
+    """Dónde corre Whisper: en los gráficos Intel si hay ("GPU.0"), y si no en el procesador ("CPU").
+
+    OpenVINO solo muestra placas Intel: en una PC con NVIDIA o AMD, la lista trae nada más que el procesador."""
+    import openvino as ov
+
+    return "GPU.0" if any(d.startswith("GPU") for d in ov.Core().available_devices) else "CPU"
+
+
 class Transcriptor:
-    """Whisper con OpenVINO (decisión 0001): small en vivo, en la Iris Xe ("GPU.0").
+    """Whisper con OpenVINO (decisión 0001): small en vivo y large-v3-turbo al terminar.
 
     El idioma se le dice siempre (decisión 0007): si tiene que adivinarlo, con frases cortas se equivoca, y
     si se le dice uno distinto del que se habla, traduce mal y se queda repitiendo la misma frase."""
 
     REPETICIONES = 2  # una frase idéntica a las dos anteriores es Whisper trabado: se descarta
 
-    def __init__(self, carpeta, dispositivo, glosario=(), idioma="es"):
-        """glosario: lista de términos de la materia (decisión 0011)."""
+    def __init__(self, carpeta, dispositivo=None, glosario=(), idioma="es"):
+        """dispositivo: "GPU.0" o "CPU"; None lo elige solo. glosario: lista de términos de la materia (decisión 0011)."""
         import openvino_genai
 
+        self.dispositivo = dispositivo or elegir_dispositivo()
         t = time.perf_counter()
-        self.modelo = openvino_genai.WhisperPipeline(str(carpeta), dispositivo)
+        self.modelo = openvino_genai.WhisperPipeline(str(carpeta), self.dispositivo)
         self.carga_s = time.perf_counter() - t
+        log.info("Whisper corre en %s", "los gráficos Intel" if self.dispositivo.startswith("GPU") else "el procesador")
         self.glosario = texto_glosario(glosario)
         self.idioma = idioma
         self.ultimas = []  # las últimas frases, normalizadas, para detectar repeticiones

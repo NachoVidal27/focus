@@ -74,7 +74,7 @@ def main():
     p.add_argument("--base", type=Path, required=True, help="archivo SQLite de Focus")
     p.add_argument("--audio", type=Path, help="carpeta para los WAV (por defecto, 'audio' junto a la base)")
     p.add_argument("--modelos", type=Path, default=RAIZ / "models")
-    p.add_argument("--dispositivo", default="GPU.0", help="GPU.0 = gráficos Intel, CPU = procesador")
+    p.add_argument("--dispositivo", help="GPU.0 = gráficos Intel, CPU = procesador (por defecto, Intel si hay)")
     p.add_argument("--crear-base", action="store_true", help="solo desarrollo: crear las tablas sin la app")
     a = p.parse_args()
 

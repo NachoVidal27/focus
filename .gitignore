@@ -5,6 +5,7 @@ models/
 
 # Audio de clases y transcripciones: nunca se suben
 /datos/
+/testData/
 *.mp4
 *.m4a
 *.mp3

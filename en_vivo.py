@@ -59,10 +59,10 @@ def transcribir(a):
         pid, nombre = a.pid, psutil.Process(a.pid).name()
     else:
         pid, nombre = elegir_app(a.app)
-    print(f"Cargando Whisper {a.modelo} en {a.dispositivo}...", flush=True)
+    print(f"Cargando Whisper {a.modelo}...", flush=True)
     glosario = [t.strip() for t in re.split(r"[,\n]", a.glosario.read_text(encoding="utf-8")) if t.strip()] if a.glosario else []
     transcriptor = Transcriptor(MODELOS / f"openvino-{a.modelo}-int8", a.dispositivo, glosario)
-    print(f"Modelo listo en {transcriptor.carga_s:.1f} s.")
+    print(f"Modelo listo en {transcriptor.carga_s:.1f} s ({transcriptor.dispositivo}).")
 
     SALIDA.mkdir(parents=True, exist_ok=True)
     base = SALIDA / f"{datetime.now():%Y-%m-%d_%H%M}_{nombre.removesuffix('.exe')}"
@@ -116,7 +116,7 @@ def main():
     t.add_argument("--pid", type=int, help="capturar un proceso puntual por su número (para pruebas)")
     t.add_argument("--segundos", type=float, help="terminar solo después de este tiempo")
     t.add_argument("--modelo", default="small", choices=["small", "large-v3-turbo"])
-    t.add_argument("--dispositivo", default="GPU.0", help="GPU.0 = Iris Xe, CPU = procesador")
+    t.add_argument("--dispositivo", help="GPU.0 = gráficos Intel, CPU = procesador (por defecto, Intel si hay)")
     t.add_argument("--glosario", type=Path, help="archivo de texto con términos de la materia, separados por comas o renglones")
     a = p.parse_args()
     if a.cmd == "apps":
