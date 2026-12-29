@@ -226,12 +226,21 @@ def texto_glosario(terminos):
 
 
 def elegir_dispositivo():
-    """Dónde corre Whisper: en los gráficos Intel si hay ("GPU.0"), y si no en el procesador ("CPU").
+    """Dónde corre Whisper: en los gráficos Intel si hay ("GPU", "GPU.0", "GPU.1"...), y si no en el procesador ("CPU").
 
-    OpenVINO solo muestra placas Intel: en una PC con NVIDIA o AMD, la lista trae nada más que el procesador."""
+    OpenVINO también muestra placas de otras marcas (en la PC de Nacho, la NVIDIA es "GPU.1"), pero está hecho para
+    las de Intel. La marca sale del número de fabricante: "GPU: vendor=0x8086 arch=v12.0.0"."""
     import openvino as ov
 
-    return "GPU.0" if any(d.startswith("GPU") for d in ov.Core().available_devices) else "CPU"
+    core = ov.Core()
+    for d in core.available_devices:
+        if d.startswith("GPU"):
+            try:
+                if "vendor=0x8086" in core.get_property(d, "DEVICE_ARCHITECTURE").lower():
+                    return d
+            except Exception as e:
+                log.warning("No pude ver de qué marca es %s, así que no lo uso: %s", d, e)
+    return "CPU"
 
 
 class Transcriptor:

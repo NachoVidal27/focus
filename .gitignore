@@ -11,5 +11,9 @@ models/
 *.mp3
 *.wav
 
+# El motor empaquetado (se regenera con empaquetado/focus-motor.spec)
+/empaquetado/build/
+/empaquetado/dist/
+
 # Cloudflare: lo que genera wrangler al probar
 .wrangler/
