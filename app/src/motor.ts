@@ -39,6 +39,10 @@ export type EventoMotor =
   | { evento: "chat"; materia: string; estado: "error"; mensaje: string }
   | { evento: "aprendido"; materia: string; estado: "resumiendo" | "listo" | "pendiente"; mensaje?: string }
   | { evento: "material"; materia: string; id: number; hechas?: number; total?: number }
+  | { evento: "modelos"; estado: "faltan" | "bajando" | "listos"; hechos: number; total: number; completos: string[] }
+  | { evento: "modelos"; estado: "error"; hechos: number; total: number; completos: string[];
+      codigo: "sin_internet" | "sin_espacio" | "otro"; mensaje: string }
+  | { evento: "esperando_modelo"; clase_id: number } // terminó sin el modelo grande: se procesa sola cuando se baje
   | { evento: "clave"; estado: "guardada" | "falta" | "rechazada"; mensaje?: string }
   | { evento: "error"; clase_id?: number; mensaje: string }
   | { evento: "motor_cerrado" };
@@ -59,6 +63,7 @@ export type OrdenMotor =
   | { cmd: "chat_nueva"; materia: string }
   | { cmd: "material"; accion: "agregar"; materia: string; tipo: "evaluacion" | "academico"; rutas: string[] }
   | { cmd: "material"; accion: "abrir" | "leer" | "quitar"; id: number }
+  | { cmd: "modelos"; accion: "estado" | "bajar" }
   | { cmd: "clave"; valor?: string };
 
 export const enviar = (orden: OrdenMotor) => invoke<void>("motor_enviar", { orden });

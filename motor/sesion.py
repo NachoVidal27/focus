@@ -11,6 +11,8 @@ termina, avisando AVISO_FIN_S antes para que el usuario pueda decir que sigue (d
 15 minutos dejan pasar el recreo de 10 de una clase.
 
 Si se crea sin pid, hace solo el paso 3 (para retomar una clase que quedó a medias).
+
+Si el modelo grande todavía no se bajó, la clase queda pendiente con su audio: __main__ la retoma cuando esté.
 """
 import gc
 import logging
@@ -19,6 +21,7 @@ import time
 
 import psutil
 
+from . import modelos
 from .audio import Escucha, Transcriptor, buscar_app, cortar_en_silencios, leer_wav
 from .protocolo import emitir
 
@@ -148,7 +151,11 @@ class Sesion(threading.Thread):
         try:
             if self.pid is not None:
                 self._en_vivo()
-            self._post_clase()
+            if modelos.completo(self.modelos, modelos.GRANDE):
+                self._post_clase()
+            else:
+                log.info("La clase %s espera a que se baje el modelo grande", self.clase_id)
+                emitir("esperando_modelo", clase_id=self.clase_id)
         except Exception as e:
             log.exception("Falló la clase %s", self.clase_id)
             self.base.estado(self.clase_id, "error", error=str(e))
@@ -156,7 +163,7 @@ class Sesion(threading.Thread):
 
     def _en_vivo(self):
         self._estado("cargando")
-        transcriptor = self._transcriptor("openvino-small-int8")
+        transcriptor = self._transcriptor(modelos.CHICO)
         log.info("Modelo chico cargado en %.1f s", transcriptor.carga_s)
         escucha = Escucha(self.pid, self.ruta_audio)
         self.base.estado(self.clase_id, "grabando", audio=str(self.ruta_audio))
@@ -203,7 +210,7 @@ class Sesion(threading.Thread):
 
     def _post_clase(self):
         self._estado("procesando")
-        transcriptor = self._transcriptor("openvino-large-v3-turbo-int8")
+        transcriptor = self._transcriptor(modelos.GRANDE)
         log.info("Modelo grande cargado en %.1f s", transcriptor.carga_s)
         audio = leer_wav(self.ruta_audio)
         tramos = cortar_en_silencios(audio)

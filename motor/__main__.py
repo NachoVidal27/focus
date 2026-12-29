@@ -29,6 +29,11 @@ La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes 
      (con "id": accion quitar, abrir (con el programa de Windows) o leer (Claude lee las páginas escaneadas))
   {"cmd": "clave"}                                     -> evento "clave" {estado: guardada | falta}
      (con "valor": la comprueba, la guarda en Windows y responde guardada | rechazada)
+  {"cmd": "modelos", "accion": "estado"}               -> evento "modelos" {estado, hechos, total, completos, codigo, mensaje}
+     estado: faltan, bajando, listos o error. hechos y total, en bytes. completos: las carpetas que ya están.
+     Con error, codigo es sin_internet, sin_espacio u otro. Con "accion": "bajar", baja lo que falte (unas dos
+     veces por segundo dice cómo va). Una clase terminada sin el modelo grande avisa "esperando_modelo" {clase_id}
+     y se procesa sola cuando está
   {"cmd": "telegram", "accion": "estado"}              -> evento "telegram" {estado, mensaje, bot, codigo}
      (accion: estado | conectar | desconectar | sincronizar; estado: sin_conectar | esperando | conectado | no_disponible)
      (evento "respuestas_telegram" {respuestas: [{pregunta_id, elegida, acierto, fecha}]}: las guarda la app, que
@@ -40,10 +45,11 @@ y escribir las órdenes en la consola, una por línea.
 """
 import argparse
 import logging
+import threading
 import time
 from pathlib import Path
 
-from . import protocolo
+from . import modelos, protocolo
 from .audio import apps_con_audio, buscar_app
 from .base import Base, crear_base
 from .busqueda import Huellas
@@ -60,11 +66,12 @@ RAIZ = Path(__file__).parent.parent
 log = logging.getLogger("motor")
 
 
-def borrar_audios_viejos(carpeta, horas=24):
-    """El audio de las clases se guarda solo 24 horas (decisión de arquitectura)."""
+def borrar_audios_viejos(carpeta, sin_transcribir=(), horas=24):
+    """El audio de las clases se guarda solo 24 horas (decisión de arquitectura), salvo que falte transcribirlo."""
+    conservar = {ruta.name for ruta in sin_transcribir}
     limite = time.time() - horas * 3600
     for wav in carpeta.glob("*.wav"):
-        if wav.stat().st_mtime < limite:
+        if wav.stat().st_mtime < limite and wav.name not in conservar:
             wav.unlink(missing_ok=True)
             log.info("Borrado audio viejo: %s", wav.name)
 
@@ -84,8 +91,8 @@ def main():
         crear_base(a.base)
     carpeta_audio = a.audio or a.base.parent / "audio"
     carpeta_audio.mkdir(parents=True, exist_ok=True)
-    borrar_audios_viejos(carpeta_audio)
     base = Base(a.base)
+    borrar_audios_viejos(carpeta_audio, base.audios_sin_transcribir())
     telegram = Telegram(base)
     telegram.start()
     preguntador = Preguntador(base, al_cambiar=lambda: telegram.pedir("sincronizar"))
@@ -100,49 +107,77 @@ def main():
         return Sesion(base, clase_id, carpeta_audio / f"clase-{clase_id}.wav", a.modelos, a.dispositivo,
                       al_terminar=resumidor.clase_lista, **extra)
 
+    def al_completar(modelo):
+        if modelo == modelos.GRANDE:
+            retomar()
+        elif modelo == modelos.BUSQUEDA:
+            chat.modelo_no_antes = 0  # si estaba esperando para reintentar, ya puede
+
     sesion = None
-    chat = Chat(base, Huellas(a.modelos), grabando=lambda: sesion is not None and sesion.grabando)
+    descarga = modelos.Descarga(a.modelos, al_completar)
+    chat = Chat(base, Huellas(a.modelos, descarga), grabando=lambda: sesion is not None and sesion.grabando)
     chat.start()
 
-    # retomar las clases que quedaron a medias (por ejemplo, si se cerró la app procesando)
-    cola = [nueva_sesion(clase_id) for clase_id, _ in base.pendientes()]
+    cola = []  # clases que quedaron sin su transcripción final: se cerró la app procesando, o faltaba el modelo grande
+    turno = threading.RLock()  # la sesión la cambian las órdenes y el hilo que atiende la cola
+
+    def retomar():
+        with turno:
+            cola.extend(c for c, _ in base.pendientes() if c not in cola)
 
     def siguiente():
         nonlocal sesion
-        if (sesion is None or not sesion.is_alive()) and cola:
-            sesion = cola.pop(0)
-            sesion.start()
+        with turno:
+            if not cola or (sesion is not None and sesion.is_alive()) or not modelos.completo(a.modelos, modelos.GRANDE):
+                return
+            clase_id = cola.pop(0)
+            if clase_id in dict(base.pendientes()):  # mientras esperaba, pudo terminarse sola o borrarse
+                sesion = nueva_sesion(clase_id)
+                sesion.start()
 
-    emitir("listo", version=VERSION, pendientes=[s.clase_id for s in cola])
+    def atender_cola():
+        while True:
+            time.sleep(1)
+            try:
+                siguiente()
+            except Exception:
+                log.exception("No pude retomar una clase")
+
+    retomar()
+    emitir("listo", version=VERSION, pendientes=list(cola))
     siguiente()
+    threading.Thread(target=atender_cola, daemon=True, name="cola").start()
     for orden in protocolo.ordenes():
-        siguiente()
         cmd = orden.get("cmd")
         try:
             if cmd == "apps":
                 emitir("apps", apps=[{"pid": pid, "nombre": n, "sonando": s}
                                      for pid, (n, s) in apps_con_audio().items()])
             elif cmd == "iniciar":
-                clase_id = orden.get("clase_id")
-                if sesion is not None and sesion.is_alive():
-                    emitir("error", clase_id=clase_id,
-                           mensaje="Todavía estoy procesando otra clase. Esperá a que termine.")
-                elif not isinstance(clase_id, int) or not base.existe_clase(clase_id):
-                    emitir("error", mensaje=f"No existe la clase {clase_id}: la app tiene que crearla antes.")
-                else:
-                    if orden.get("pid"):
-                        import psutil
-                        pid, app = orden["pid"], psutil.Process(orden["pid"]).name()
-                    else:
-                        encontrada = buscar_app(orden.get("app") or "Zoom.exe")
-                        pid, app = encontrada if encontrada else (None, None)
-                    if pid is None:
+                with turno:
+                    clase_id = orden.get("clase_id")
+                    if sesion is not None and sesion.is_alive():
                         emitir("error", clase_id=clase_id,
-                               mensaje=f"No encontré {orden.get('app') or 'Zoom'} abierto.")
+                               mensaje="Todavía estoy procesando otra clase. Esperá a que termine.")
+                    elif not isinstance(clase_id, int) or not base.existe_clase(clase_id):
+                        emitir("error", mensaje=f"No existe la clase {clase_id}: la app tiene que crearla antes.")
+                    elif not modelos.completo(a.modelos, modelos.CHICO):
+                        emitir("error", clase_id=clase_id, mensaje="Todavía falta bajar el modelo que transcribe la clase. "
+                                                                   "Terminá la instalación y volvé a iniciarla.")
                     else:
-                        chat.empieza_clase()
-                        sesion = nueva_sesion(clase_id, pid=pid, app=app)
-                        sesion.start()
+                        if orden.get("pid"):
+                            import psutil
+                            pid, app = orden["pid"], psutil.Process(orden["pid"]).name()
+                        else:
+                            encontrada = buscar_app(orden.get("app") or "Zoom.exe")
+                            pid, app = encontrada if encontrada else (None, None)
+                        if pid is None:
+                            emitir("error", clase_id=clase_id,
+                                   mensaje=f"No encontré {orden.get('app') or 'Zoom'} abierto.")
+                        else:
+                            chat.empieza_clase()
+                            sesion = nueva_sesion(clase_id, pid=pid, app=app)
+                            sesion.start()
             elif cmd == "sesion":
                 viva = sesion is not None and sesion.is_alive()
                 emitir("sesion", **({**sesion.informe(), "preguntas": preguntador.activas_en(sesion.clase_id)}
@@ -188,6 +223,8 @@ def main():
                     resumidor.cargar_clave(valor)
                 else:
                     resumidor.informar_clave()
+            elif cmd == "modelos":
+                descarga.pedir(orden.get("accion"))
             elif cmd == "telegram":
                 telegram.pedir(orden.get("accion"))
             elif cmd == "salir":

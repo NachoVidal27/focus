@@ -15,6 +15,8 @@ import unicodedata
 
 import numpy as np
 
+from .modelos import BUSQUEDA as MODELO  # qué versión es y de dónde se baja: ver modelos.py
+
 log = logging.getLogger(__name__)
 
 LETRAS_FRAGMENTO = 900   # alrededor de un minuto de clase
@@ -23,9 +25,6 @@ OCIOSO_S = 5 * 60        # sin usarse este tiempo, el modelo se libera
 DE_A = 4                 # fragmentos que se calculan juntos: con más, usa más memoria y no va más rápido
 MAX_TOKENS = 512
 
-# La revisión va fija: si el autor sube otra versión, las huellas ya guardadas no serían comparables.
-MODELO = "multilingual-e5-small"
-REPO, REVISION = "intfloat/multilingual-e5-small", "614241f622f53c4eeff9890bdc4f31cfecc418b3"
 ARCHIVO = "onnx/model_qint8_avx512_vnni.onnx"
 # E5 se entrenó distinguiendo lo que se pregunta de lo que se busca: sin estos prefijos rinde peor
 PREFIJO_PREGUNTA, PREFIJO_FRAGMENTO = "query: ", "passage: "
@@ -50,27 +49,17 @@ def fragmentar(segmentos):
 class Huellas:
     """El modelo de embeddings. No es para varios hilos a la vez: lo usa solo el del chat."""
 
-    def __init__(self, carpeta):
-        self.carpeta = carpeta / MODELO
+    def __init__(self, carpeta, descarga):
+        self.carpeta, self.descarga = carpeta / MODELO, descarga
         self.modelo = None
         self.usado = 0
-
-    def falta_bajar(self):
-        return not (self.carpeta / ARCHIVO).exists() or not (self.carpeta / "tokenizer.json").exists()
-
-    def bajar(self):
-        from huggingface_hub import hf_hub_download
-
-        for archivo in ("tokenizer.json", ARCHIVO):
-            hf_hub_download(REPO, archivo, revision=REVISION, local_dir=self.carpeta)
 
     def _cargar(self):
         import openvino as ov
         from tokenizers import Tokenizer
 
         t0 = time.monotonic()
-        if self.falta_bajar():
-            self.bajar()
+        self.descarga.asegurar(MODELO)
         self.tokenizador = Tokenizer.from_file(str(self.carpeta / "tokenizer.json"))
         self.tokenizador.enable_truncation(MAX_TOKENS)
         self.tokenizador.enable_padding(pad_id=1, pad_token="<pad>")

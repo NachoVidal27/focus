@@ -40,10 +40,10 @@ a = Analysis(
     hiddenimports=[
         "openvino_tokenizers",  # los pide openvino_genai desde C++
         *collect_submodules("openvino", filter=lambda m: not m.startswith(("openvino.tools", "openvino.torch", "openvino.frontend."))),
-        "huggingface_hub.file_download",  # huggingface_hub importa sus partes recién al usarlas
     ],
     runtime_hooks=[os.path.join(SPECPATH, "solo_vad.py")],
     excludes=["ctranslate2", "av", "faster_whisper.audio", "faster_whisper.transcribe",  # ver solo_vad.py
+              "hf_xet",  # los modelos los baja motor/modelos.py
               "jiwer", "rapidfuzz", "tkinter", "PIL", "matplotlib", "torch", "tensorflow", "pytest", "setuptools", "IPython"],
 )
 # Lo que PyInstaller suma por su cuenta al seguir dependencias

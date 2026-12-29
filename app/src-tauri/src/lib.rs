@@ -6,6 +6,8 @@
 //!   3. Deja Focus en la bandeja de Windows al cerrar la ventana, para que los recordatorios
 //!      lleguen aunque no lo tengas abierto, y puede arrancarlo con Windows (decisión 0006).
 
+mod registro;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -17,6 +19,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 /// La base vive en la carpeta de configuración de la app (%APPDATA%\uy.focus.app\focus.db).
@@ -25,6 +28,8 @@ const BASE: &str = "sqlite:focus.db";
 const OCULTO: &str = "--oculto";
 
 /// El motor corriendo: su entrada (para mandarle órdenes) y el proceso (para cerrarlo al salir).
+/// Los dos en None: no pudo arrancar.
+#[derive(Default)]
 struct Motor {
     entrada: Mutex<Option<ChildStdin>>,
     proceso: Mutex<Option<Child>>,
@@ -84,10 +89,28 @@ fn migraciones() -> Vec<Migration> {
     ]
 }
 
-/// En desarrollo, el motor se corre desde el repo con uv. En el instalador esto va a ser el
-/// ejecutable de PyInstaller incluido como sidecar (decisión 0003).
-fn raiz_del_repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+/// En desarrollo, el motor se corre desde el repo con uv y usa los modelos de ahí.
+#[cfg(debug_assertions)]
+fn comando_del_motor(_app: &AppHandle) -> Result<Command, String> {
+    let mut comando = Command::new("uv");
+    comando
+        .args(["run", "python", "-m", "motor"])
+        .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(".."));
+    Ok(comando)
+}
+
+/// En la versión instalada es el ejecutable de PyInstaller, que viene en la carpeta "motor" (ver
+/// empaquetado/). Los modelos se bajan a %LOCALAPPDATA%: pesan 1,2 GB, y lo que está en %APPDATA%
+/// puede copiarse de una PC a otra en las cuentas de una organización.
+#[cfg(not(debug_assertions))]
+fn comando_del_motor(app: &AppHandle) -> Result<Command, String> {
+    let carpeta = app.path().resource_dir().map_err(|e| e.to_string())?.join("motor");
+    let modelos = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("modelos");
+    // Windows da la carpeta como \\?\C:\..., y no todas las librerías del motor entienden esa forma.
+    let carpeta = PathBuf::from(carpeta.to_string_lossy().trim_start_matches(r"\\?\"));
+    let mut comando = Command::new(carpeta.join("focus-motor.exe"));
+    comando.arg("--modelos").arg(modelos).current_dir(carpeta);
+    Ok(comando)
 }
 
 fn arrancar_motor(app: &AppHandle) -> Result<Motor, String> {
@@ -97,11 +120,10 @@ fn arrancar_motor(app: &AppHandle) -> Result<Motor, String> {
         .map_err(|e| e.to_string())?
         .join("focus.db");
 
-    let mut comando = Command::new("uv");
+    let mut comando = comando_del_motor(app)?;
     comando
-        .args(["run", "python", "-m", "motor", "--base"])
+        .arg("--base")
         .arg(&base)
-        .current_dir(raiz_del_repo())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -112,7 +134,7 @@ fn arrancar_motor(app: &AppHandle) -> Result<Motor, String> {
     }
     let mut proceso = comando
         .spawn()
-        .map_err(|e| format!("No pude arrancar el motor (¿está uv instalado?): {e}"))?;
+        .map_err(|e| format!("{}: {e}", comando.get_program().to_string_lossy()))?;
 
     // Cada línea que el motor escribe en stdout es un evento JSON: se lo pasamos a la ventana.
     let salida = proceso.stdout.take().expect("stdout del motor");
@@ -123,17 +145,19 @@ fn arrancar_motor(app: &AppHandle) -> Result<Motor, String> {
                 Ok(evento) => {
                     let _ = app_eventos.emit("motor", evento);
                 }
-                Err(_) => eprintln!("[motor] línea que no es JSON: {linea}"),
+                // sin la línea: podría traer texto de la clase
+                Err(_) => registro::anotar(&format!("[motor] {} letras que no son JSON", linea.len())),
             }
         }
+        registro::anotar("El motor se cerró");
         let _ = app_eventos.emit("motor", json!({ "evento": "motor_cerrado" }));
     });
 
-    // stderr son los registros de Python: van a la consola donde corre `npm run tauri dev`.
+    // stderr son los registros de Python.
     let errores = proceso.stderr.take().expect("stderr del motor");
     std::thread::spawn(move || {
         for linea in BufReader::new(errores).lines().map_while(Result::ok) {
-            eprintln!("[motor] {linea}");
+            registro::anotar(&format!("[motor] {linea}"));
         }
     });
 
@@ -196,7 +220,9 @@ fn cerrar_motor(motor: &Motor) {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
+        registro::anotar("El motor no terminó en 15 segundos: lo cierro a la fuerza");
         let _ = proceso.kill();
+        let _ = proceso.wait();
     }
 }
 
@@ -217,7 +243,20 @@ pub fn run() {
         )
         .setup(|app| {
             // El plugin SQL ya aplicó las migraciones (está en "preload"), así que el motor encuentra las tablas.
-            let motor = arrancar_motor(app.handle())?;
+            registro::abrir(app.handle());
+            // Si no arranca, Focus se abre igual: se pueden ver las clases, y el aviso dice qué pasó.
+            let motor = arrancar_motor(app.handle()).unwrap_or_else(|e| {
+                registro::anotar(&format!("No pude arrancar el motor: {e}"));
+                app.dialog()
+                    .message(format!(
+                        "No pude arrancar la parte de Focus que transcribe las clases. Cerrá Focus desde el ícono al lado \
+                         del reloj y volvé a abrirlo. Si sigue igual, instalalo de nuevo: tus clases no se borran.\n\nDetalle: {e}"
+                    ))
+                    .title("Focus")
+                    .kind(MessageDialogKind::Error)
+                    .show(|_| {});
+                Motor::default()
+            });
             app.manage(motor);
             crear_bandeja(app.handle())?;
             // Al arrancar con Windows queda solo en la bandeja; abierto a mano, se muestra.
