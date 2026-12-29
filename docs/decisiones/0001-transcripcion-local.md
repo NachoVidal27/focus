@@ -96,3 +96,5 @@ Se usa **OpenVINO** como motor, con las dos pasadas del plan original:
 - **Siempre** se corta el audio en los silencios (VAD) antes de transcribir.
 
 **Por qué OpenVINO y no faster-whisper:** la precisión es equivalente, pero OpenVINO funciona en cualquier notebook con gráficos Intel y no necesita las librerías de NVIDIA, que no son de código abierto. La MX450 queda como posible mejora a futuro.
+
+**Actualización (2026-12-27):** las librerías de NVIDIA se sacaron de `pyproject.toml`, porque la app no las usa y cada instalación bajaba 2 GB de más. Para repetir la prueba en la MX450, los pasos están en `medir`, en `prueba.py`.

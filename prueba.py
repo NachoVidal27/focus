@@ -208,7 +208,9 @@ def medir_una(nombre, ruta_audio, salida, vad, glosario=None):
 def medir(audio, salida, solo, vad, glosario=None):
     """Corre las configuraciones de a una: en paralelo se robarían recursos y falsearían los números."""
     fallos = 0
-    for nombre in solo or CONFIGS:
+    # Las de la MX450 van solo si se piden con --solo, y antes hay que instalar las librerías de NVIDIA (2 GB):
+    #   uv pip install nvidia-cublas-cu12==12.9.2.10 nvidia-cudnn-cu12==9.29.0.40
+    for nombre in solo or [n for n, c in CONFIGS.items() if c[2] != "cuda"]:
         final = nombre + ("+vad" if vad else "") + ("+glosario" if glosario else "")
         print(f"-> {final}", flush=True)
         (salida / f"{final}.json").unlink(missing_ok=True)

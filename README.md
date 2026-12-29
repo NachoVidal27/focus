@@ -4,6 +4,8 @@ Copiloto de cursada para estudiantes: captura y transcribe las clases en la PC, 
 
 Por ahora el repo tiene la **prueba de transcripción local** ([`prueba.py`](prueba.py)) y el **prototipo de transcripción en vivo** ([`en_vivo.py`](en_vivo.py)), que captura el audio de una sola app (Zoom por defecto). Las decisiones del proyecto quedan registradas en [`docs/decisiones`](docs/decisiones).
 
+**¿Vas a probar Focus en tu PC?** Seguí [`SETUP.md`](SETUP.md).
+
 ## Cómo correr la prueba (Windows)
 
 Requisitos: [uv](https://docs.astral.sh/uv/) y Python 3.11. `uv sync` crea un entorno aislado en `.venv` con las librerías fijadas en `uv.lock`.
