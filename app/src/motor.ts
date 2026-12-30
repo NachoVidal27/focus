@@ -44,6 +44,10 @@ export type EventoMotor =
       codigo: "sin_internet" | "sin_espacio" | "otro"; mensaje: string }
   | { evento: "esperando_modelo"; clase_id: number } // terminó sin el modelo grande: se procesa sola cuando se baje
   | { evento: "clave"; estado: "guardada" | "falta" | "rechazada"; mensaje?: string }
+  | { evento: "pc"; windows: string; graficos: string | null; libre: number; necesita: number }
+  | { evento: "prueba"; app: string; estado: "preparando" | "escuchando" | "transcribiendo" }
+  | { evento: "prueba"; app: string; estado: "lista"; texto: string }
+  | { evento: "prueba"; app: string; estado: "error"; codigo: string; mensaje: string }
   | { evento: "error"; clase_id?: number; mensaje: string }
   | { evento: "motor_cerrado" };
 
@@ -64,6 +68,9 @@ export type OrdenMotor =
   | { cmd: "material"; accion: "agregar"; materia: string; tipo: "evaluacion" | "academico"; rutas: string[] }
   | { cmd: "material"; accion: "abrir" | "leer" | "quitar"; id: number }
   | { cmd: "modelos"; accion: "estado" | "bajar" }
+  | { cmd: "pc" }
+  | { cmd: "probar_audio"; app: string }
+  | { cmd: "consola" }
   | { cmd: "clave"; valor?: string };
 
 export const enviar = (orden: OrdenMotor) => invoke<void>("motor_enviar", { orden });

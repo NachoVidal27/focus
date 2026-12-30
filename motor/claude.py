@@ -15,6 +15,7 @@ ponemos nosotros.
 """
 import base64
 import json
+import os
 import random
 from datetime import date, datetime
 
@@ -29,17 +30,19 @@ MAX_SALIDA = 16000  # incluye lo que el modelo "piensa" antes de contestar
 PRECIOS = {HAIKU: (0.10, 0.50), SONNET: (2.00, 10.00)}
 HAIKU_LARGO = (0.50, 2.50)  # Haiku cobra más si el pedido supera los 100.000 tokens
 
-_SERVICIO, _USUARIO = "Focus", "clave-claude"  # cómo figura en el Administrador de credenciales
+# Cómo figura en el Administrador de credenciales. La app le pasa su nombre: así "Focus Prueba" no toca las claves de Focus.
+SERVICIO = os.environ.get("FOCUS_CLAVES") or "Focus"
+_USUARIO = "clave-claude"
 
 
 # ---------- clave ----------
 
 def leer_clave():
-    return keyring.get_password(_SERVICIO, _USUARIO)
+    return keyring.get_password(SERVICIO, _USUARIO)
 
 
 def guardar_clave(clave):
-    keyring.set_password(_SERVICIO, _USUARIO, clave)
+    keyring.set_password(SERVICIO, _USUARIO, clave)
 
 
 def crear_cliente(clave=None):

@@ -122,6 +122,7 @@ fn arrancar_motor(app: &AppHandle) -> Result<Motor, String> {
 
     let mut comando = comando_del_motor(app)?;
     comando
+        .env("FOCUS_CLAVES", &app.package_info().name) // con qué nombre guarda las claves en Windows
         .arg("--base")
         .arg(&base)
         .stdin(Stdio::piped())

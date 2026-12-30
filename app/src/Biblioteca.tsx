@@ -103,7 +103,8 @@ type ClaseProps = {
   abierta: Abierta;
   numero: number;
   citas: CitaClase[]; // lo que está citando el chat
-  progreso: number | null; // porcentaje de la transcripción final, si se está haciendo ahora
+  progreso: number | null;
+  esperaModelo: boolean; // falta bajar el que hace la transcripción final // porcentaje de la transcripción final, si se está haciendo ahora
   hayClave: boolean;
   gasto: Gasto | null;
   pedir: (express: boolean) => void;
@@ -237,7 +238,7 @@ const ChipsMarcas = ({ marcas }: { marcas: Marca[] }) => (
 );
 
 /** Lo que se ve mientras el resumen no está: procesando, frenado por el tope, con error o sin pedir. */
-function EstadoResumen({ abierta, progreso, hayClave, gasto, pedir, abrirConfiguracion }: ClaseProps) {
+function EstadoResumen({ abierta, progreso, esperaModelo, hayClave, gasto, pedir, abrirConfiguracion }: ClaseProps) {
   const { clase, resumen, temas } = abierta;
   const estado = resumen?.estado;
 
@@ -246,6 +247,14 @@ function EstadoResumen({ abierta, progreso, hayClave, gasto, pedir, abrirConfigu
       <section className="tarjeta estado">
         <h2>La transcripción final no se pudo hacer</h2>
         <p className="ayuda">El texto que se escribió durante la clase sigue guardado en Transcripción.</p>
+      </section>
+    );
+
+  if (clase.estado === "procesando" && esperaModelo)
+    return (
+      <section className="tarjeta estado">
+        <h2>La clase está guardada</h2>
+        <p className="ayuda">Falta terminar de bajar el modelo que hace la transcripción final. Cuando esté, se procesa sola. Mientras tanto, en Transcripción está lo que se escribió en vivo.</p>
       </section>
     );
 

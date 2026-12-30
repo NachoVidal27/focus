@@ -580,3 +580,64 @@ main > .bajo-titulo { margin-top: 0; }
 .uso { display: flex; align-items: center; gap: 12px; }
 .uso .medidor { flex: 1; max-width: 220px; margin: 0; }
 .uso .ayuda { margin: 0; }
+
+/* ---------- primer uso (mockup del wizard) y descarga de los modelos ---------- */
+main.primer-uso { padding: 8px 24px 24px; overflow: hidden; }
+/* si no entra, se desplaza el paso: la descarga y los botones quedan siempre a la vista */
+.primer-uso .asistente { flex-shrink: 1; min-height: 0; }
+.asistente { width: 100%; max-width: 620px; margin: auto; padding: 28px 40px; border-radius: 18px; display: flex; flex-direction: column; gap: 20px; }
+.asistente > * { flex-shrink: 0; }
+.puntos-paso { display: flex; justify-content: flex-end; gap: 6px; }
+.puntos-paso i { width: 6px; height: 6px; border-radius: 3px; background: var(--fuerte); transition: width 0.2s; }
+.puntos-paso .hecho, .puntos-paso .ahora { background: var(--acento); }
+.puntos-paso .ahora { width: 22px; }
+.asistente > .paso-asistente { flex-shrink: 1; min-height: 0; margin: 0 -8px; padding: 2px 8px; overflow-y: auto; }
+.paso-asistente > * { flex-shrink: 0; }
+.paso-asistente { display: flex; flex-direction: column; gap: 14px; animation: aparecer 0.2s ease-out; }
+.paso-asistente h1 { font-size: 28px; letter-spacing: -0.02em; line-height: 1.2; outline: 0; }
+.paso-asistente h1.grande { font-size: 32px; }
+.paso-asistente p:not(.ayuda):not(.texto-mal) { line-height: 1.6; color: var(--cuerpo); }
+.paso-asistente .hundido { display: flex; flex-direction: column; gap: 12px; }
+.paso-asistente .hundido .ayuda { margin-top: -6px; color: var(--secundario); }
+.paso-asistente .hundido .enlace { align-self: flex-start; font-size: 14px; }
+.paso-asistente .nombre-campo { display: flex; flex-direction: column; gap: 8px; }
+.paso-asistente .nombre-campo .campo { height: 46px; font-size: 15px; }
+.paso-asistente .completo b { font-size: 14px; }
+.dato { display: flex; align-items: center; gap: 12px; }
+.dato svg, .dato i { width: 18px; height: 18px; flex-shrink: 0; }
+.dato svg { color: var(--bien); }
+.dato i { display: grid; place-items: center; border-radius: 50%; background: var(--fuerte); font-size: 12px; font-style: normal; font-weight: 800; }
+.dato b { font-weight: 600; }
+.dato span { margin-left: auto; font-size: 14px; color: var(--secundario); text-align: right; }
+.falla { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 12px; background: var(--suave); box-shadow: inset 0 0 0 1px var(--mal); }
+.falla p { font-size: 14px; }
+.falla .botones { margin-top: 4px; }
+.opciones-grandes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.opciones-grandes.dos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.opciones-grandes button { min-width: 0; height: 52px; padding: 0 10px; border-radius: 12px; background: var(--suave); box-shadow: inset 0 0 0 1px var(--borde); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background 0.15s; }
+.opciones-grandes button:hover:not(:disabled) { background: var(--hover); }
+.opciones-grandes [aria-pressed="true"] { background: var(--fuerte); box-shadow: inset 0 0 0 2px var(--acento); }
+.renglon-asistente { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; border-radius: 12px; background: var(--suave); border: 1px solid var(--borde); }
+.renglon-asistente b { font-weight: 600; }
+.renglon-asistente small { margin-top: 2px; font-size: 13px; color: var(--secundario); }
+.agregar { align-self: flex-start; height: 44px; }
+.nueva-materia .en-linea { margin: 0; align-items: center; }
+.nueva-materia .idioma, .horario-nuevo select.campo { flex: 0 0 150px; }
+.paso-asistente .hundido.probar { flex-direction: row; align-items: center; justify-content: space-between; }
+.paso-asistente .hundido.probar b { font-size: 14px; font-weight: 600; }
+.medidor.prueba { margin: 0; }
+.medidor.prueba div { width: 0; }
+.medidor.prueba.escuchando div { width: 100%; animation: llenar 10s linear; }
+.medidor.prueba.transcribiendo div { width: 100%; }
+@keyframes llenar { from { width: 0; } }
+.asistente .pie { margin: 0; padding: 0; gap: 10px; }
+.asistente .pie .secundario { height: 44px; }
+.asistente .pie .atras { margin-right: auto; }
+.descarga { padding-top: 18px; border-top: 1px solid var(--borde); }
+.descarga .medidor { height: 6px; margin-top: 8px; }
+.titulo-descarga { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; font-weight: 600; color: var(--secundario); font-variant-numeric: tabular-nums; }
+.titulo-descarga .texto-mal { font-size: 13px; }
+.titulo-descarga span + span { white-space: nowrap; }
+.descarga .ayuda { margin-top: 8px; }
+.descarga button { margin-top: 8px; }
+.descarga.chica { margin: 0 12px 10px; padding: 0; border: 0; }

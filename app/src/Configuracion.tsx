@@ -2,7 +2,7 @@
 // y la guarda en el Administrador de credenciales de Windows: nunca pasa por la base ni se vuelve a mostrar.
 import { useState, type CSSProperties } from "react";
 import { ACENTOS, TEMAS, type Apariencia } from "./apariencia";
-import { guardarTope, type Gasto } from "./base";
+import { guardarTope, TOPE_USD, type Gasto } from "./base";
 import { dolares, mesActual, nombreApp } from "./formato";
 import { enviar } from "./motor";
 
@@ -28,9 +28,10 @@ const claves = <T extends object>(o: T) => Object.keys(o) as (keyof T)[];
 
 export function Configuracion(p: Props) {
   const { apariencia, clave, gasto } = p;
+  const conTope = Number.isFinite(gasto.tope);
   const [cambiando, setCambiando] = useState(false);
   const [valor, setValor] = useState("");
-  const [tope, setTope] = useState(String(gasto.tope).replace(".", ","));
+  const [tope, setTope] = useState(String(conTope ? gasto.tope : TOPE_USD).replace(".", ","));
   const [aviso, setAviso] = useState<string | null>(null);
   const falta = clave.estado === "falta" || clave.estado === "rechazada";
   const usado = gasto.gastado + gasto.reservado;
@@ -139,20 +140,26 @@ export function Configuracion(p: Props) {
           <div>
             <div className="titulo-tarjeta">
               <div className="nombre-campo">Gasto de {mesActual()}</div>
-              <div className="gasto">{dolares(gasto.gastado)} <span>de {dolares(gasto.tope)}</span></div>
+              <div className="gasto">{dolares(gasto.gastado)} {conTope && <span>de {dolares(gasto.tope)}</span>}</div>
             </div>
-            <div className={usado >= gasto.tope ? "medidor lleno" : "medidor"}>
-              <div style={{ width: `${gasto.tope > 0 ? Math.min(100, (100 * usado) / gasto.tope) : 100}%` }} />
-            </div>
-            {gasto.reservado > 0 && <p className="ayuda">La barra incluye {dolares(gasto.reservado)} reservados para resúmenes en camino.</p>}
+            {conTope && (
+              <div className={usado >= gasto.tope ? "medidor lleno" : "medidor"}>
+                <div style={{ width: `${gasto.tope > 0 ? Math.min(100, (100 * usado) / gasto.tope) : 100}%` }} />
+              </div>
+            )}
+            {conTope && gasto.reservado > 0 && <p className="ayuda">La barra incluye {dolares(gasto.reservado)} reservados para resúmenes en camino.</p>}
           </div>
           <div>
-            <div className="nombre-campo">Tope por mes, en dólares</div>
-            <form className="en-linea" onSubmit={(e) => { e.preventDefault(); cambiarTope(); }}>
+            <label className="titulo-tarjeta">
+              <span className="nombre-campo">Tope por mes, en dólares</span>
+              <input type="checkbox" className="interruptor" aria-label="Poner un tope de gasto" checked={conTope}
+                onChange={(e) => { setAviso(null); setTope(String(TOPE_USD)); guardarTope(e.target.checked ? TOPE_USD : Infinity).then(p.alCambiarTope); }} />
+            </label>
+            {conTope && <form className="en-linea" onSubmit={(e) => { e.preventDefault(); cambiarTope(); }}>
               <input className="campo" inputMode="decimal" aria-label="Tope por mes, en dólares" value={tope} onChange={(e) => setTope(e.target.value)} />
               <button className="secundario">Guardar</button>
-            </form>
-            <p className="ayuda" role="status">{aviso ?? "Te aviso al 80%. Al llegar al tope se pausa y te pido ampliarlo."}</p>
+            </form>}
+            <p className="ayuda" role="status">{aviso ?? (conTope ? "Te aviso al 80%. Al llegar al tope se pausa y te pido ampliarlo." : "Sin tope: Focus no frena los resúmenes, las preguntas ni el chat por gasto.")}</p>
           </div>
         </section>
       </div>

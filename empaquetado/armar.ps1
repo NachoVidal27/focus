@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File empaquetado\armar.ps1
 #
 # Con -Prueba arma "Focus Prueba", que se instala aparte: tiene otra base, otros modelos y otro arranque con Windows.
-# Ojo: las claves de Claude y de Telegram las comparte con Focus, porque se guardan con el mismo nombre.
+# También guarda aparte las claves de Claude y de Telegram, con su propio nombre.
 # Con -SinMotor usa el motor ya armado, para no esperar cuando solo cambió la app.
 param([switch]$Prueba, [switch]$SinMotor)
 $ErrorActionPreference = "Stop"

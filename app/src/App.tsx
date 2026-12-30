@@ -19,7 +19,9 @@ import { Calendario, FormEvento, type Agenda, type Borrador } from "./Calendario
 import { diasHasta, fechaDe, leerDias, recordatoriosDeAhora } from "./fechas";
 import { PantallaMateria, type Pestana } from "./Material";
 import { MateriasYHorarios, Recordatorios } from "./Materias";
+import { DescargaModelos, porcentaje, tieneModelo } from "./Modelos";
 import { Panel } from "./Panel";
+import { PrimerUso, type EstadoModelos, type EstadoPc, type EstadoPrueba } from "./PrimerUso";
 import {
   abrirBotonera, cerrarBotonera, escucharAccion, escucharPosicion, mandarEstado, type AccionBotonera, type EstadoBotonera,
 } from "./canalBotonera";
@@ -87,6 +89,10 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   const [gasto, setGasto] = useState<Gasto | null>(null);
   const [apariencia, setApariencia] = useState(aparienciaInicial);
   const [error, setError] = useState<string | null>(null);
+  const [primerUso, setPrimerUso] = useState<number | "leyendo" | null>("leyendo"); // el paso del wizard; null: ya se hizo
+  const [modelos, setModelos] = useState<EstadoModelos | null>(null);
+  const [pc, setPc] = useState<EstadoPc | null>(null);
+  const [prueba, setPrueba] = useState<EstadoPrueba | null>(null);
 
   // los eventos llegan en una función registrada una sola vez: leemos lo actual desde referencias
   const vistaActual = useRef(vista);
@@ -123,6 +129,31 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
 
   /** Cambió algo que también está en la nube (una fecha, la hora de la pregunta...). Sin Telegram conectado no hace nada. */
   const avisarTelegram = () => enviar({ cmd: "telegram", accion: "sincronizar" }).catch(mostrarError);
+
+  /** El wizard aparece la primera vez. A quien ya usaba Focus no se le muestra, aunque nunca lo haya hecho. */
+  async function verSiEsElPrimerUso() {
+    let paso: number | null = null;
+    try {
+      const [a, clases, materias] = await Promise.all([leerAjustes(), listarClases(), listarMaterias()]);
+      if (a.primer_uso !== undefined) paso = a.primer_uso === "listo" ? null : Number(a.primer_uso);
+      else if (clases.length === 0 && materias.length === 0) paso = 0;
+    } catch (e) {
+      mostrarError(e);
+    }
+    setPrimerUso(paso);
+    // sin wizard, lo que falte de los modelos se baja solo; con wizard, recién al apretar "Empezar"
+    enviar({ cmd: "modelos", accion: paso === null ? "bajar" : "estado" }).catch(mostrarError);
+  }
+
+  const irAPaso = (paso: number) => {
+    setPrimerUso(paso);
+    guardarAjuste("primer_uso", String(paso)).catch(mostrarError);
+  };
+  const terminarPrimerUso = () => {
+    setPrimerUso(null);
+    setError(null);
+    guardarAjuste("primer_uso", "listo").then(refrescarAjustes).catch(mostrarError);
+  };
 
   const refrescarAjustes = () => leerAjustes().then(setAjustes).catch(mostrarError);
 
@@ -379,6 +410,27 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
         case "clave":
           setClave({ estado: e.estado, mensaje: e.mensaje });
           break;
+        case "modelos":
+          setModelos(e);
+          break;
+        case "pc":
+          setPc(e);
+          break;
+        case "prueba":
+          setPrueba(e);
+          break;
+        case "esperando_modelo":
+          // la clase quedó guardada, pero su transcripción final espera a que se baje el modelo grande
+          if (cursoActual.current?.id === e.clase_id) {
+            guardarBotonera();
+            setEnCurso(null);
+            if (vistaActual.current.tipo === "vivo") setVista({ tipo: "clase", id: e.clase_id });
+          }
+          setFase("inicio");
+          setProgreso(null);
+          setTerminando(false);
+          refrescar();
+          break;
         case "error":
           setError(e.mensaje);
           if (e.clase_id !== undefined) {
@@ -410,6 +462,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
         guardarAjuste("botonera", p).catch(mostrarError);
       }),
     ];
+    verSiEsElPrimerUso();
     enviar({ cmd: "clave" }).catch(mostrarError);
     enviar({ cmd: "telegram", accion: "estado" }).catch(() => {});
     enviar({ cmd: "apps" }).catch(() => {}); // si falla, ya lo avisó la línea anterior
@@ -524,6 +577,21 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
   );
   const enVivo = fase === "cargando" || fase === "grabando";
   const usado = gasto ? gasto.gastado + gasto.reservado : 0;
+  const cambiarWindows = (si: boolean) =>
+    (si ? arrancarConWindows() : noArrancarConWindows()).then(() => guardarAjuste("con_windows", si ? "1" : "0")).then(() => setConWindows(si)).catch(mostrarError);
+
+  if (primerUso !== null)
+    return (
+      <div className="ventana">
+        <BarraVentana enClase={false} />
+        {primerUso !== "leyendo" && (
+          <PrimerUso paso={primerUso} irA={irAPaso} terminar={terminarPrimerUso} aviso={error} pc={pc} modelos={modelos}
+            clave={clave} alComprobar={() => setClave({ estado: "comprobando" })} gasto={gasto} alCambiarTope={refrescarGasto}
+            materias={materias} horarios={agenda.horarios} semestre={ajustes.semestre} cambiaronMaterias={refrescarAgenda}
+            apps={apps} prueba={prueba} conWindows={conWindows} alCambiarWindows={cambiarWindows} error={mostrarError} />
+        )}
+      </div>
+    );
 
   return (
     <div className="ventana">
@@ -543,6 +611,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
             </Item>
           ))}
           <div className="empuje" />
+          <DescargaModelos chica modelos={modelos} alReintentar={() => enviar({ cmd: "modelos", accion: "bajar" }).catch(mostrarError)} />
           <Item activo={vista.tipo === "configuracion"} abrir={() => ir({ tipo: "configuracion" })}><IconoConfiguracion />Configuración</Item>
         </nav>
 
@@ -584,6 +653,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
               numero={numero}
               citas={citas}
               progreso={progreso?.id === vista.id ? progreso.porcentaje : null}
+              esperaModelo={modelos !== null && !tieneModelo(modelos, "grande")}
               hayClave={clave.estado === "guardada"}
               gasto={gasto}
               pedir={(express) => enviar({ cmd: "resumir", clase_id: vista.id, express }).catch(mostrarError)}
@@ -622,7 +692,8 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
               materiaInicial={ultimaMateria}
               apps={apps}
               appInicial={appAudio}
-              ocupada={enVivo ? "Ya hay una clase en curso." : fase === "procesando" ? "Esperá a que termine de procesarse la clase anterior." : null}
+              ocupada={enVivo ? "Ya hay una clase en curso." : fase === "procesando" ? "Esperá a que termine de procesarse la clase anterior."
+                : modelos && !tieneModelo(modelos, "chico") ? `Falta bajar el modelo que transcribe. La descarga va por el ${porcentaje(modelos)}%.` : null}
               empezar={empezar}
               volver={() => setVista(PANEL)}
             />
@@ -659,8 +730,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
                 <Recordatorios dias={diasAviso.join(", ")}
                   alCambiarDias={(t) => guardarAjuste("aviso_dias", leerDias(t).join(",")).then(refrescarAjustes).then(avisarTelegram).catch(mostrarError)}
                   conWindows={conWindows}
-                  alCambiarWindows={(si) => (si ? arrancarConWindows() : noArrancarConWindows())
-                    .then(() => guardarAjuste("con_windows", si ? "1" : "0")).then(() => setConWindows(si)).catch(mostrarError)} />
+                  alCambiarWindows={cambiarWindows} />
               </div>
             </div>
           )}

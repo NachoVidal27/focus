@@ -26,6 +26,7 @@ from pathlib import Path
 import keyring
 import truststore
 
+from . import claude
 from .protocolo import emitir
 
 log = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ DIAS_AVISO = [3, 1]    # los mismos de fechas.ts
 MAX_ENUNCIADO, MAX_OPCION, MAX_EXPLICACION = 300, 100, 200  # límites de los quiz de Telegram
 
 _PUBLICADO = Path(__file__).parent.parent / "nube" / "publicado.json"  # lo escribe "npm run publicar"
-_SERVICIO, _USUARIO = "Focus", "clave-telegram"
+_SERVICIO, _USUARIO = claude.SERVICIO, "clave-telegram"
 
 
 class SinConexion(Exception):
