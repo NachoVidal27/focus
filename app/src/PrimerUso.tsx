@@ -368,6 +368,10 @@ function ProbarAudio({ apps, prueba, listo, mandar }: { apps: AppConAudio[]; pru
     return () => clearInterval(reloj);
   }, []);
 
+  // con muchas apps la lista empuja el resultado fuera de la vista
+  const resultado = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (de) resultado.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [de?.estado]);
+
   const probar = (texto: string) => (
     <button className="secundario" disabled={!listo} onClick={() => mandar({ cmd: "probar_audio", app: elegida })}>{texto}</button>
   );
@@ -379,26 +383,28 @@ function ProbarAudio({ apps, prueba, listo, mandar }: { apps: AppConAudio[]; pru
           <button key={a} aria-pressed={a === elegida} disabled={ocupado} onClick={() => setElegida(a)}>{nombreApp(a)}</button>
         ))}
       </div>
-      {de?.estado === "error" ? (() => {
-        const [titulo, texto] = FALLAS[de.codigo]?.(en) ?? ["No pude hacer la prueba", de.mensaje];
-        return <Falla titulo={titulo} texto={texto}>{probar("Probar de nuevo")}</Falla>;
-      })() : de?.estado === "lista" ? (
-        <div className="hundido" role="status">
-          <Dato bien nombre={de.texto ? "Se escucha y se transcribe bien" : `Se escucha ${en}`}>{null}</Dato>
-          <p>{de.texto ? `“${de.texto}”` : "No encontré a nadie hablando. Con un video donde se hable vas a ver el texto."}</p>
-          <div className="botones">{probar("Probar de nuevo")}</div>
-        </div>
-      ) : de ? (
-        <div className="hundido" role="status">
-          <b>{de.estado === "preparando" ? "Preparando la prueba…" : de.estado === "escuchando" ? `Escuchando ${en}…` : "Transcribiendo…"}</b>
-          <div className={`medidor prueba ${de.estado}`}><div /></div>
-        </div>
-      ) : (
-        <div className="hundido probar">
-          <b>{!listo ? "Falta que se baje el primer modelo" : sonando ? `Se escucha ${en}` : `${en} todavía no suena`}</b>
-          {probar("Probar 10 segundos")}
-        </div>
-      )}
+      <div ref={resultado}>
+        {de?.estado === "error" ? (() => {
+          const [titulo, texto] = FALLAS[de.codigo]?.(en) ?? ["No pude hacer la prueba", de.mensaje];
+          return <Falla titulo={titulo} texto={texto}>{probar("Probar de nuevo")}</Falla>;
+        })() : de?.estado === "lista" ? (
+          <div className="hundido" role="status">
+            <Dato bien nombre={de.texto ? "Se escucha y se transcribe bien" : `Se escucha ${en}`}>{null}</Dato>
+            <p>{de.texto ? `“${de.texto}”` : "No encontré a nadie hablando. Con un video donde se hable vas a ver el texto."}</p>
+            <div className="botones">{probar("Probar de nuevo")}</div>
+          </div>
+        ) : de ? (
+          <div className="hundido" role="status">
+            <b>{de.estado === "preparando" ? "Preparando la prueba…" : de.estado === "escuchando" ? `Escuchando ${en}…` : "Transcribiendo…"}</b>
+            <div className={`medidor prueba ${de.estado}`}><div /></div>
+          </div>
+        ) : (
+          <div className="hundido probar">
+            <b>{!listo ? "Falta que se baje el primer modelo" : sonando ? `Se escucha ${en}` : `${en} todavía no suena`}</b>
+            {probar("Probar 10 segundos")}
+          </div>
+        )}
+      </div>
     </>
   );
 }

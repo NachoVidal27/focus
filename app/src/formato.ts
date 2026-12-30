@@ -29,6 +29,12 @@ export function nombreApp(exe: string) {
     "chrome.exe": "Google Chrome",
     "discord.exe": "Discord",
     "msedge.exe": "Microsoft Edge",
+    "firefox.exe": "Firefox",
+    "brave.exe": "Brave",
+    "opera.exe": "Opera",
+    "ms-teams.exe": "Microsoft Teams",
+    "whatsapp.root.exe": "WhatsApp",
+    "vlc.exe": "VLC",
   };
   return conocidas[exe.toLowerCase()] ?? exe.replace(/\.exe$/i, "");
 }

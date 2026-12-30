@@ -22,7 +22,7 @@ import time
 import psutil
 
 from . import modelos
-from .audio import Escucha, Transcriptor, buscar_app, cortar_en_silencios, leer_wav
+from .audio import Escucha, Transcriptor, buscar_app, cortar_en_silencios, donde_suena, leer_wav
 from .protocolo import emitir
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ class Sesion(threading.Thread):
     FIN_SILENCIO_S = 15 * 60
     AVISO_FIN_S = 3 * 60
     MIRAR_APP_CADA_S = 1
+    BUSCAR_SONIDO_S = 3  # con este silencio, y cada tanto como esto, mira si la app suena por otro proceso
 
     def __init__(self, base, clase_id, ruta_audio, modelos, dispositivo, pid=None, app=None, al_terminar=None):
         super().__init__(daemon=True, name=f"clase-{clase_id}")
@@ -144,6 +145,19 @@ class Sesion(threading.Thread):
             self.base.descartar_pausa(self.clase_id)
         return False
 
+    def _seguir_sonido(self, escucha):
+        """Teams o WhatsApp pueden empezar a sonar por otro proceso que el que se eligió al iniciar la clase."""
+        try:
+            pid = donde_suena(self.app, self.pid)
+            if pid is None:
+                return
+            with self.candado:  # una pausa pedida justo ahora tiene que valer también para la captura nueva
+                escucha.cambiar_a(pid)
+            self.pid, self.proceso = pid, psutil.Process(pid)
+            log.info("%s suena por otro proceso (pid %s): sigo desde ahí", self.app, pid)
+        except Exception as e:  # se prueba de nuevo en la próxima vuelta
+            log.warning("No pude buscar por dónde suena %s: %s", self.app, e)
+
     def _estado(self, estado, **extra):
         emitir("estado", clase_id=self.clase_id, estado=estado, **extra)
 
@@ -181,7 +195,7 @@ class Sesion(threading.Thread):
                 for s, t in frases:
                     emitir("texto", clase_id=self.clase_id, inicio_s=round(s, 1), texto=t)
 
-        mirar_app = time.monotonic()
+        mirar_app = buscar_sonido = time.monotonic()
         while not self.parar.is_set():
             procesar(escucha.paso())
             if time.monotonic() >= mirar_app:
@@ -190,6 +204,9 @@ class Sesion(threading.Thread):
                     procesar(escucha.app_cerrada())
                     if not self._esperar_app(escucha):
                         break
+                elif escucha.silencio_s > self.BUSCAR_SONIDO_S and time.monotonic() >= buscar_sonido:
+                    buscar_sonido = time.monotonic() + self.BUSCAR_SONIDO_S
+                    self._seguir_sonido(escucha)
             if escucha.callada != callada:
                 callada = escucha.callada
                 emitir("aviso", clase_id=self.clase_id, tipo="silencio", activo=callada)
