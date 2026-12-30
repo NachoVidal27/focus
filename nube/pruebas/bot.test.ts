@@ -46,12 +46,15 @@ async function focus(ruta: string, cuerpo: object = {}, clave = CLAVE) {
 const telegram = (cuerpo: object, secreto = "secreto") => nube.fetch(new Request("https://focus.dev/telegram", {
   method: "POST", headers: { "X-Telegram-Bot-Api-Secret-Token": secreto }, body: JSON.stringify(cuerpo) }), env);
 const escribir = (text: string, id = NACHO) => telegram({ message: { chat: { id, type: "private" }, text } });
+const apretar = (data: string, id = NACHO) =>
+  telegram({ callback_query: { id: "cb", data, message: { message_id: 5, chat: { id, type: "private" } } } });
 const responder = (encuesta: string, opcion: number, id = NACHO) =>
   telegram({ poll_answer: { poll_id: encuesta, user: { id }, option_ids: [opcion] } });
 
 async function conectado(clave = CLAVE, chat = NACHO) {
   const { codigo } = await focus("conectar", {}, clave);
   await escribir(`/start ${codigo}`, chat);
+  await apretar(`conectar:${codigo}`, chat);
   enviados = [];
 }
 const pregunta = (cambios = {}) => ({ dia: "2026-12-21", materia: "Bases", clave: "7-x", enunciado: "¿Qué evita la 3FN?",
@@ -60,15 +63,32 @@ const evento = (cambios = {}) => ({ clave: "e1", titulo: "Entrega TP3", materia:
 const pedido = (cambios = {}) => ({ hora: "09:00", desfase_min: -180, preguntas: [], eventos: [], recibidas: [], ...cambios });
 const cron = (cuando: string) => nube.scheduled(hora(cuando), env);
 
-test("conectar: el enlace vincula el chat, una sola vez", async () => {
+test("conectar: el enlace vincula el chat al confirmar, una sola vez", async () => {
   const c = await focus("conectar");
   assert.equal(c.enlace, `https://t.me/FocusBot?start=${c.codigo}`);
   assert.equal((await focus("sincronizar", pedido())).conectado, false);
   await escribir(`/start ${c.codigo}`);
-  assert.match(enviados[0].datos.text, /quedó conectado/);
+  assert.match(enviados[0].datos.text, new RegExp(c.codigo)); // para compararlo con el que se ve en Focus
+  assert.equal((await focus("sincronizar", pedido())).conectado, false); // abrir el enlace todavía no conecta
+  await apretar(enviados[0].datos.reply_markup.inline_keyboard[0][0].callback_data);
+  assert.deepEqual(enviados.slice(1).map((e) => e.metodo), ["editMessageText", "answerCallbackQuery"]);
+  assert.match(enviados[1].datos.text, /quedó conectado/);
   assert.equal((await focus("sincronizar", pedido())).conectado, true);
   await escribir(c.codigo, 222); // el código ya se usó
-  assert.match(enviados[1].datos.text, /ya no sirve/);
+  assert.match(enviados[3].datos.text, /ya no sirve/);
+  await apretar(`conectar:${c.codigo}`, 222); // tampoco con el botón
+  assert.match(enviados[4].datos.text, /ya no sirve/);
+});
+
+test("un enlace ajeno no cambia nada si no se confirma", async () => {
+  await conectado();
+  const { codigo } = await focus("conectar", {}, OTRA);
+  await escribir(`/start ${codigo}`);
+  assert.match(enviados[0].datos.text, /ya está conectado a otro Focus/);
+  await apretar("cancelar");
+  assert.match(enviados[1].datos.text, /Cancelado/);
+  assert.equal((await focus("sincronizar", pedido())).conectado, true);
+  assert.equal((await focus("sincronizar", pedido(), OTRA)).conectado, false);
 });
 
 test("sin la clave o sin el secreto no se entra", async () => {

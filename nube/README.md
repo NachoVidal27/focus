@@ -20,7 +20,7 @@ Un tester no hace nada de esto: solo toca "Conectar Telegram" en Focus.
 
 Cambian dos archivos que sí van al repo: `wrangler.jsonc` (el identificador de la base) y `publicado.json` (la dirección). Ninguno es secreto. El token queda guardado solo en Cloudflare.
 
-Para subir cambios más adelante: `npm run publicar` otra vez, y Enter cuando pida el token.
+Para subir cambios más adelante: `npm run publicar` otra vez, y Enter cuando pida el token. Si cambió la lista `allowed_updates` de `publicar.mjs` (qué le avisa Telegram al bot), hay que pegar el token: sin él, Telegram sigue con la lista anterior.
 
 ## Archivos
 

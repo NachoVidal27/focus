@@ -49,7 +49,7 @@ Focus (motor de Python) ──sube preguntas y fechas──▶ Worker + D1 ─�
 ```
 
 - **Worker** (`nube/`, TypeScript): un programa que Cloudflare despierta cuando llega un pedido o cada 5 minutos. No hay un servidor prendido. **D1** es su base, también SQLite.
-- **Conectar:** Focus inventa una clave al azar y la guarda en el Administrador de credenciales de Windows; la nube solo guarda su huella. Un código de un solo uso, que vence a los 15 minutos, une esa clave con el chat.
+- **Conectar:** Focus inventa una clave al azar y la guarda en el Administrador de credenciales de Windows; la nube solo guarda su huella. Un código de un solo uso, que vence a los 15 minutos, une esa clave con el chat. Abrir el enlace no alcanza: el bot muestra el código y pide confirmar con un botón, porque el enlace pudo mandarlo otra persona.
 - **Sincronizar:** el motor (`motor/telegram.py`) sube todo lo pendiente cada 10 minutos y cuando algo cambia. La nube lo reemplaza entero, así no hay que ir contando qué cambió.
 - **Respuestas:** las baja Python, pero las escribe la app en `respuestas`, con origen `telegram` (regla de la decisión 0003). No hizo falta una migración.
 - **Sin repetidos:** la nube anota "enviada" antes de enviar. Si algo se corta justo ahí se pierde un mensaje, que es mejor que recibir el mismo cada 5 minutos.

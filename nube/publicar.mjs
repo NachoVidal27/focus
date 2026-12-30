@@ -55,7 +55,7 @@ async function publicar() {
     wrangler("secret put TELEGRAM_TOKEN", { entrada: token });
     wrangler("secret put TELEGRAM_SECRETO", { entrada: secreto });
     await telegram(token, "setWebhook", {
-      url: `${direccion}/telegram`, secret_token: secreto, allowed_updates: ["message", "poll_answer", "my_chat_member"],
+      url: `${direccion}/telegram`, secret_token: secreto, allowed_updates: ["message", "poll_answer", "callback_query", "my_chat_member"],
     });
   }
   writeFileSync("publicado.json", `${JSON.stringify({ direccion }, null, 2)}\n`);
