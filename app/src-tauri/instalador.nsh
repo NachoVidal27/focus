@@ -22,3 +22,13 @@
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro QUITAR_MOTOR
 !macroend
+
+; Al desinstalar se borran los modelos (1,2 GB): se pueden volver a bajar. Las clases quedan, salvo que se marque la casilla.
+; Al actualizar no se tocan. El instalador también puede correr este desinstalador antes de poner la versión nueva, y ahí
+; lo corre desde la carpeta de Focus; cuando desinstala el usuario, corre desde una copia en la carpeta temporal.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+  ${AndIf} $EXEDIR != $INSTDIR
+    RMDir /r "$LOCALAPPDATA\${BUNDLEID}\modelos"
+  ${EndIf}
+!macroend

@@ -6,6 +6,7 @@ Las demás (clases, marcas, ajustes, respuestas, votos, glosario...) las escribe
 La estructura (db/migraciones) la aplica la app al arrancar; el motor solo se conecta.
 """
 import json
+import math
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -18,6 +19,7 @@ TABLAS = {"clases", "transcripciones", "segmentos", "marcas", "pausas", "ajustes
           "fragmentos", "chats", "chat_mensajes", "aprendido", "materiales", "material_fragmentos", "terminos_sugeridos",
           "glosario"}
 TOPE_USD = 5.0  # tope mensual si el usuario no eligió otro (la app usa el mismo valor en base.ts)
+SIN_TOPE = "sin"  # lo que guarda la app en 'tope_usd' cuando el usuario no quiere un tope
 
 
 def ahora():
@@ -497,7 +499,9 @@ class Base:
 
     def tope_usd(self):
         filas = self._filas("SELECT valor FROM ajustes WHERE clave = 'tope_usd'")
-        return float(filas[0]["valor"]) if filas else TOPE_USD
+        if not filas:
+            return TOPE_USD
+        return math.inf if filas[0]["valor"] == SIN_TOPE else float(filas[0]["valor"])
 
     def gasto_de_clase(self, clase_id):
         return self._filas("SELECT coalesce(sum(usd), 0) AS total FROM gastos WHERE clase_id = ?", clase_id)[0]["total"]

@@ -137,7 +137,8 @@ export async function resumenDe(claseId: number): Promise<{ resumen: Resumen | n
 
 export type Gasto = { gastado: number; reservado: number; tope: number };
 
-const TOPE_USD = 5; // si el usuario no eligió otro (el motor usa el mismo valor en base.py)
+const SIN_TOPE = "sin"; // el mismo valor que en base.py
+export const TOPE_USD = 5; // si el usuario no eligió otro (el motor usa el mismo valor en base.py)
 
 export async function gastoDelMes(): Promise<Gasto> {
   const [g] = await (await base()).select<{ gastado: number; reservado: number; tope: string | null }[]>(
@@ -146,14 +147,15 @@ export async function gastoDelMes(): Promise<Gasto> {
             (SELECT valor FROM ajustes WHERE clave = 'tope_usd') AS tope`,
     [ahora().slice(0, 7)],
   );
-  return { gastado: g.gastado, reservado: g.reservado, tope: g.tope === null ? TOPE_USD : Number(g.tope) };
+  return { gastado: g.gastado, reservado: g.reservado, tope: g.tope === null ? TOPE_USD : g.tope === SIN_TOPE ? Infinity : Number(g.tope) };
 }
 
-export const guardarTope = (usd: number) => guardarAjuste("tope_usd", String(usd));
+/** Infinity: sin tope. */
+export const guardarTope = (usd: number) => guardarAjuste("tope_usd", usd === Infinity ? SIN_TOPE : String(usd));
 
 // ---------- ajustes ----------
 
-/** tope_usd, tema, acento, app_audio, preguntas_cada, telegram_hora, chat_alto y botonera (su posición). La clave de Claude no está acá: la guarda Windows. */
+/** tope_usd, tema, acento, app_audio, preguntas_cada, telegram_hora, chat_alto, botonera (su posición) y primer_uso (el paso del wizard, o "listo"). La clave de Claude no está acá: la guarda Windows. */
 export async function leerAjustes(): Promise<Record<string, string>> {
   const filas = await (await base()).select<{ clave: string; valor: string }[]>("SELECT clave, valor FROM ajustes");
   return Object.fromEntries(filas.map((f) => [f.clave, f.valor]));

@@ -38,6 +38,9 @@ La app lo arranca así y le habla por stdin/stdout (ver protocolo.py). Órdenes 
      (accion: estado | conectar | desconectar | sincronizar; estado: sin_conectar | esperando | conectado | no_disponible)
      (evento "respuestas_telegram" {respuestas: [{pregunta_id, elegida, acierto, fecha}]}: las guarda la app, que
       después pide "sincronizar" para que la nube las borre)
+  {"cmd": "pc"}                                        -> evento "pc" {windows, graficos (null: usa el procesador), libre, necesita}
+  {"cmd": "probar_audio", "app": "chrome.exe"}         -> eventos "prueba" {app, estado, texto} (ver instalacion.py). No guarda nada
+  {"cmd": "consola"}                                   -> abre en el navegador la página de Claude donde se crean las claves
   {"cmd": "salir"}
 
 Para probarlo a mano sin la app:  uv run python -m motor --base datos/prueba.db --crear-base
@@ -49,7 +52,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import modelos, protocolo
+from . import instalacion, modelos, protocolo
 from .audio import apps_con_audio, buscar_app
 from .base import Base, crear_base
 from .busqueda import Huellas
@@ -113,7 +116,7 @@ def main():
         elif modelo == modelos.BUSQUEDA:
             chat.modelo_no_antes = 0  # si estaba esperando para reintentar, ya puede
 
-    sesion = None
+    sesion = prueba = None
     descarga = modelos.Descarga(a.modelos, al_completar)
     chat = Chat(base, Huellas(a.modelos, descarga), grabando=lambda: sesion is not None and sesion.grabando)
     chat.start()
@@ -225,6 +228,16 @@ def main():
                     resumidor.informar_clave()
             elif cmd == "modelos":
                 descarga.pedir(orden.get("accion"))
+            elif cmd == "pc":
+                threading.Thread(target=instalacion.revisar_pc, args=(descarga,), daemon=True, name="pc").start()
+            elif cmd == "probar_audio":
+                if sesion is not None and sesion.is_alive():
+                    raise RuntimeError("Hay una clase en curso: probá el audio cuando termine.")
+                if prueba is None or not prueba.is_alive():  # apretar dos veces no arranca dos
+                    prueba = instalacion.PruebaDeAudio(orden["app"], a.modelos, a.dispositivo)
+                    prueba.start()
+            elif cmd == "consola":
+                instalacion.abrir_consola()
             elif cmd == "telegram":
                 telegram.pedir(orden.get("accion"))
             elif cmd == "salir":

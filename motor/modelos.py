@@ -168,6 +168,11 @@ class Descarga:
                 suma += tamano if _pesa(ruta) == tamano else min(_pesa(_parte(ruta)), tamano)
         return suma
 
+    def necesita(self):
+        """Cuántos bytes libres pide en el disco: lo que falta bajar, más un margen."""
+        falta = TOTAL - self.hechos()
+        return falta + LUGAR_DE_MAS if falta else 0
+
     def _bajando(self):
         return self.hilo is not None and self.hilo.is_alive() and self.error is None
 
@@ -188,11 +193,11 @@ class Descarga:
         self.informar()
 
     def _revisar_espacio(self):
-        falta = TOTAL - self.hechos()
+        necesita = self.necesita()
         self.carpeta.mkdir(parents=True, exist_ok=True)
         libre = shutil.disk_usage(self.carpeta).free
-        if falta and libre < falta + LUGAR_DE_MAS:
-            raise NoSePudoBajar("sin_espacio", f"Hacen falta {_gb(falta + LUGAR_DE_MAS)} GB libres en el disco y hay "
+        if libre < necesita:
+            raise NoSePudoBajar("sin_espacio", f"Hacen falta {_gb(necesita)} GB libres en el disco y hay "
                                                f"{_gb(libre)}. Liberá espacio y probá de nuevo.")
 
     def _bajar_modelo(self, nombre):
