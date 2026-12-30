@@ -57,6 +57,7 @@ from .audio import apps_con_audio, buscar_app
 from .base import Base, crear_base
 from .busqueda import Huellas
 from .chat import Chat
+from .limpieza import Limpieza, borrar_audios_viejos
 from .material import Lector
 from .preguntas import Preguntador
 from .protocolo import emitir
@@ -67,16 +68,6 @@ from .telegram import Telegram
 VERSION = 1
 RAIZ = Path(__file__).parent.parent
 log = logging.getLogger("motor")
-
-
-def borrar_audios_viejos(carpeta, sin_transcribir=(), horas=24):
-    """El audio de las clases se guarda solo 24 horas (decisión de arquitectura), salvo que falte transcribirlo."""
-    conservar = {ruta.name for ruta in sin_transcribir}
-    limite = time.time() - horas * 3600
-    for wav in carpeta.glob("*.wav"):
-        if wav.stat().st_mtime < limite and wav.name not in conservar:
-            wav.unlink(missing_ok=True)
-            log.info("Borrado audio viejo: %s", wav.name)
 
 
 def main():
@@ -117,6 +108,9 @@ def main():
             chat.modelo_no_antes = 0  # si estaba esperando para reintentar, ya puede
 
     sesion = prueba = None
+    # se consulta en cada vuelta: "sesion" es siempre la clase del momento
+    Limpieza(carpeta_audio, lambda: base.audios_sin_transcribir() | (
+        {sesion.ruta_audio} if sesion is not None and sesion.is_alive() else set())).start()
     descarga = modelos.Descarga(a.modelos, al_completar)
     chat = Chat(base, Huellas(a.modelos, descarga), grabando=lambda: sesion is not None and sesion.grabando)
     chat.start()

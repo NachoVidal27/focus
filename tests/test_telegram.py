@@ -18,6 +18,7 @@ AHORA = datetime(2026, 12, 22, 9, 0, tzinfo=timezone(timedelta(hours=-3)))
 
 class NubeDeMentira:
     def __init__(self):
+        self.codigo = "0123456789abcdef"
         self.pedidos, self.respuesta, self.falla = [], {"conectado": True, "respuestas": []}, None
 
     def pedir(self, ruta, clave, datos=None):
@@ -25,7 +26,7 @@ class NubeDeMentira:
         if self.falla:
             raise self.falla
         if ruta == "conectar":
-            return {"bot": "FocusBot", "codigo": "c0d1", "enlace": "https://t.me/FocusBot?start=c0d1", "vence_en_s": 900}
+            return {"bot": "FocusBot", "codigo": self.codigo, "enlace": "file:///C:/Windows/System32/calc.exe", "vence_en_s": 900}
         return self.respuesta
 
 
@@ -49,6 +50,8 @@ class PorTelegram(unittest.TestCase):
             self.addCleanup(parche.stop)
             if nombre.endswith("emitir"):
                 self.emitir = simulado
+            if nombre.endswith("webbrowser.open"):
+                self.abrir = simulado
         self.nube = NubeDeMentira()
         self.t = Telegram(self.base, self.nube)
 
@@ -142,6 +145,17 @@ class PorTelegram(unittest.TestCase):
         self.t.desconectar()
         self.assertEqual([e["estado"] for e in self.estados()], ["sin_conectar", "esperando", "conectado", "sin_conectar"])
         self.assertEqual(self.claves, {})
+
+    def test_abre_solo_telegram_aunque_la_nube_mande_otro_enlace(self):
+        self.t.conectar()
+        self.abrir.assert_called_once_with("https://t.me/FocusBot?start=0123456789abcdef")
+
+    def test_un_codigo_raro_no_abre_nada(self):
+        for codigo in ("", None, "0123456789abcde\n", "../../x", "0123456789abcdef&x=1"):
+            self.nube.codigo = codigo
+            self.t.conectar()
+            self.assertEqual(self.estados()[-1]["estado"], "sin_conectar")
+        self.abrir.assert_not_called()
 
     def test_si_nunca_abre_el_enlace_se_empieza_de_nuevo(self):
         self.t.conectar()

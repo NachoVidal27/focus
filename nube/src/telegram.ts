@@ -21,4 +21,5 @@ export async function telegram<T>(env: Env, metodo: string, datos: object): Prom
   return cuerpo.result;
 }
 
-export const escribir = (env: Env, chat: number, text: string) => telegram(env, "sendMessage", { chat_id: chat, text });
+export const escribir = (env: Env, chat: number, text: string, extra: object = {}) =>
+  telegram(env, "sendMessage", { chat_id: chat, text, ...extra });

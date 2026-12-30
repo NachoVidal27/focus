@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import queue
+import re
 import secrets
 import ssl
 import threading
@@ -31,7 +32,7 @@ from .protocolo import emitir
 
 log = logging.getLogger(__name__)
 CADA_S = 600           # cada cuánto se sincroniza aunque no cambie nada
-MIRAR_CONEXION_S = 3   # mientras se espera que toque "Iniciar" en Telegram
+MIRAR_CONEXION_S = 3   # mientras se espera que confirme en Telegram
 HORA = "09:00"         # a qué hora llega la pregunta si no se eligió otra (la app usa la misma)
 DIAS_AVISO = [3, 1]    # los mismos de fechas.ts
 MAX_ENUNCIADO, MAX_OPCION, MAX_EXPLICACION = 300, 100, 200  # límites de los quiz de Telegram
@@ -84,6 +85,14 @@ class Nube:
             motivo = getattr(e, "reason", None) or e
             log.warning("No pude llegar a %s: %r", self.direccion, motivo)
             raise SinConexion(f"No pude conectarme con el servicio de Telegram de Focus. Motivo: {motivo}") from None
+
+
+def enlace_de(bot, codigo):
+    """El enlace se arma acá, y no se usa el que manda la nube: en Windows webbrowser abre cualquier cosa, también
+    archivos y programas. Así, aunque la nube fallara, lo único que se puede abrir es un chat de Telegram."""
+    if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", str(bot)) or not re.fullmatch(r"[0-9a-f]{16}", str(codigo)):
+        raise SinConexion("El servicio de Telegram de Focus mandó una respuesta que no se entiende.")
+    return f"https://t.me/{bot}?start={codigo}"
 
 
 def recortar(texto, maximo):
@@ -165,11 +174,12 @@ class Telegram(threading.Thread):
             keyring.set_password(_SERVICIO, _USUARIO, clave)
         try:
             c = self.nube.pedir("conectar", clave)
+            enlace = enlace_de(c.get("bot"), c.get("codigo"))
         except (SinConexion, Desconocido) as e:
             return self._estado("sin_conectar", mensaje=str(e) or "No se pudo conectar. Probá de nuevo.")
         self.esperando_hasta = time.monotonic() + c["vence_en_s"]
         self._estado("esperando", bot=c["bot"], codigo=c["codigo"])
-        webbrowser.open(c["enlace"])
+        webbrowser.open(enlace)
 
     def desconectar(self):
         self.esperando_hasta = 0

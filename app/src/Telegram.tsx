@@ -1,5 +1,5 @@
 // La tarjeta de Telegram en Ajustes (decisión 0009). Conectar abre el bot con un código de un solo uso; el
-// motor se queda mirando hasta que tocás "Iniciar" y avisa. No está en el mockup: sigue a las otras tarjetas.
+// motor se queda mirando hasta que confirmás en Telegram y avisa. No está en el mockup: sigue a las otras tarjetas.
 import { useState } from "react";
 import { enviar, type EventoMotor } from "./motor";
 
@@ -32,7 +32,8 @@ export function TarjetaTelegram({ telegram, hora, alCambiarHora, error }: Props)
       {estado === "esperando" && (
         <>
           <p className="ayuda">
-            Se abrió Telegram en esta PC: tocá «Iniciar». Si lo usás solo en el celular, buscá <b>@{telegram?.bot}</b> y mandale este código:
+            Se abrió Telegram en esta PC: tocá «Iniciar», fijate que el código sea este y tocá «Conectar». Si lo usás solo en el celular, buscá
+            <b> @{telegram?.bot}</b> y mandale el código:
           </p>
           <div className="en-linea">
             <div className="campo codigo">{telegram?.codigo}</div>
