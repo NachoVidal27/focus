@@ -20,7 +20,7 @@ TROZO = 480  # 10 ms a 48 kHz, como los entrega ProcTap
 
 class AppDeMentira:
     def __init__(self, pid, on_data):
-        self.on_data = on_data
+        self.pid, self.on_data = pid, on_data
 
     def start(self):
         pass
@@ -96,7 +96,7 @@ class Pausa(unittest.TestCase):
         self.assertEqual([tuple(f) for f in base._filas("SELECT inicio_s, fin_s FROM pausas")], [(2, 5)])
         self.assertEqual([c.kwargs["activa"] for c in emitir.call_args_list], [True, False])
 
-    def clase_con_app(self, volver, espera=600, cerrar=True, fin_silencio=900, al_avisar=None):
+    def clase_con_app(self, volver, espera=600, cerrar=True, fin_silencio=900, al_avisar=None, donde_suena=None):
         """Corre la parte en vivo de una sesión cuya app suena 5 s y se cierra. volver(): lo que da buscar_app."""
         crear_base(self.carpeta / "p.db")
         base = Base(self.carpeta / "p.db")
@@ -137,6 +137,7 @@ class Pausa(unittest.TestCase):
         psutil = Obj(Process=lambda pid: Obj(pid=pid, is_running=lambda: pid in vivos))
         sesion.is_alive = lambda: True  # corre en este mismo hilo, sin start()
         with patch.multiple("motor.sesion", emitir=emitir, psutil=psutil, buscar_app=lambda _n: volver(self.reloj),
+                            donde_suena=lambda _n, pid: donde_suena and donde_suena(pid),
                             Transcriptor=lambda *a: Obj(carga_s=0, transcribir=lambda _a: []),
                             time=Obj(monotonic=lambda: self.reloj)):
             sesion._en_vivo()
@@ -174,6 +175,17 @@ class Pausa(unittest.TestCase):
         avisos = [(e[1], e[2]) for e in self.eventos if e[0] == "fin_por_silencio"]
         self.assertEqual(avisos, [(20, 45)])  # a los 40 s de silencio (5 s de clase + 40), faltan 20
         self.assertAlmostEqual(self.reloj, 65, delta=1)
+
+    def test_si_suena_por_otro_proceso_lo_sigue(self):
+        def donde_suena(pid):
+            if pid == 2:
+                self.sesion.parar.set()
+            return 2 if pid == 1 else None
+        sesion, wav, pausas, eventos = self.clase_con_app(lambda t: None, cerrar=False, donde_suena=donde_suena)
+        self.assertEqual((sesion.pid, sesion.escucha.captura.tap.pid), (2, 2))
+        self.assertEqual((pausas, eventos), ([], []))  # para el alumno no pasó nada
+        self.assertAlmostEqual(len(wav) / audio.HZ, self.reloj, delta=1)  # los minutos no se corren
+        self.assertGreater(sesion.escucha.silencio_s, 3)  # cambiar de proceso no es que haya sonado
 
     def test_si_dice_que_sigue_el_silencio_cuenta_de_nuevo(self):
         veces = []

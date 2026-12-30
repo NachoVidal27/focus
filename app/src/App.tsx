@@ -312,7 +312,7 @@ export default function App({ aparienciaInicial }: { aparienciaInicial: Aparienc
     const alRecibir = (e: EventoMotor) => {
       switch (e.evento) {
         case "apps": {
-          // una app puede aparecer más de una vez (por ejemplo, dos programas que usan msedgewebview2):
+          // una app puede aparecer más de una vez (por ejemplo, abierta dos veces):
           // dejamos una entrada por nombre, que es lo que se le pasa al motor
           const porNombre = new Map<string, AppConAudio>();
           for (const a of e.apps) {

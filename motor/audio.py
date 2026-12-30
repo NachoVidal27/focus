@@ -9,10 +9,12 @@ Cómo fluye el audio en vivo (cada pieza es una clase):
     -> Transcriptor (Whisper con OpenVINO en la Iris Xe)
 Escucha junta las tres primeras y además guarda el audio en un WAV.
 """
+import functools
 import logging
 import queue
 import time
 import wave
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -23,6 +25,9 @@ HZ_CAPTURA = 48000    # ProcTap siempre entrega 48 kHz, estéreo, float32
 
 
 # ---------------------------------------------------------------- elegir la app
+
+WEBVIEW = "msedgewebview2.exe"  # el navegador que Windows les presta a apps como Teams o WhatsApp
+
 
 def proceso_raiz(proceso):
     """Sube por los procesos "padre" mientras tengan el mismo nombre.
@@ -40,33 +45,86 @@ def proceso_raiz(proceso):
     return proceso
 
 
+def app_de(raiz):
+    """La app que el usuario conoce: si el audio sale de un WebView, la que lo abrió.
+
+    Es solo para el nombre. Se captura el WebView, porque Windows entrega el audio de un proceso y de sus
+    hijos directos, pero no el de los nietos: capturando la app llegaría silencio (medido el 2026-12-30).
+    """
+    if raiz.name().lower() == WEBVIEW and (padre := raiz.parent()) is not None:
+        return proceso_raiz(padre)
+    return raiz
+
+
+@functools.cache
+def hilo_de_audio():
+    """Las sesiones de audio se piden siempre desde el mismo hilo: Windows exige prepararlo antes (COM), y así
+    no se cambia la preparación de los hilos que capturan."""
+    import comtypes
+
+    return ThreadPoolExecutor(1, "sesiones-audio", initializer=comtypes.CoInitialize)
+
+
 def apps_con_audio():
     """Apps que tienen una sesión de audio abierta en Windows (lo que se ve en el Mezclador de volumen).
 
-    Devuelve {pid raíz: (nombre, sonando_ahora)}.
+    Devuelve {pid a capturar: (nombre de la app, sonando_ahora)}, sin Focus ni los WebView que quedaron sin su app.
+    Una app puede estar más de una vez: WhatsApp, por ejemplo, suena por su proceso y también por un WebView.
     """
+    return hilo_de_audio().submit(_apps_con_audio).result()
+
+
+def _apps_con_audio():
+    import psutil
     from pycaw.pycaw import AudioUtilities
 
+    motor = proceso_raiz(psutil.Process())
+    focus = {motor.pid, motor.ppid()}  # el motor y la ventana que lo abrió
     apps = {}
     for sesion in AudioUtilities.GetAllSessions():
         if sesion.Process is None:  # "Sonidos del sistema" no tiene proceso
             continue
-        raiz = proceso_raiz(sesion.Process)
-        nombre, sonando = apps.get(raiz.pid, (raiz.name(), False))
+        try:
+            raiz = proceso_raiz(sesion.Process)
+            app = app_de(raiz)
+            nombre = app.name()
+        except psutil.Error:  # se cerró justo ahora
+            continue
+        if app.pid in focus or nombre.lower() in (WEBVIEW, "focus-motor.exe"):
+            continue
+        _, sonando = apps.get(raiz.pid, (nombre, False))
         apps[raiz.pid] = (nombre, sonando or sesion.State == 1)  # 1 = sesión activa
     return apps
 
 
+def _exe(nombre):
+    return nombre.lower().removesuffix(".exe") + ".exe"
+
+
 def buscar_app(nombre):
-    """PID raíz de la app con ese nombre (con o sin .exe), aunque todavía no esté sonando."""
+    """(PID a capturar, nombre) de la app con ese nombre (con o sin .exe), aunque todavía no esté sonando.
+
+    Si tiene audio por más de un proceso, elige el que suena."""
     import psutil
 
-    buscado = nombre.lower().removesuffix(".exe") + ".exe"
+    buscado = _exe(nombre)
+    con_audio = [(sonando, pid, n) for pid, (n, sonando) in apps_con_audio().items() if n.lower() == buscado]
+    if con_audio:
+        _, pid, n = max(con_audio, key=lambda c: c[0])
+        return pid, n
     for proceso in psutil.process_iter(["name"]):
         if (proceso.info["name"] or "").lower() == buscado:
             raiz = proceso_raiz(proceso)
             return raiz.pid, raiz.name()
     return None
+
+
+def donde_suena(nombre, pid):
+    """El otro proceso por el que la app está sonando ahora, si el que se captura no suena. Si no hay, None."""
+    apps = apps_con_audio()
+    if apps.get(pid, (None, False))[1]:
+        return None
+    return next((p for p, (n, sonando) in apps.items() if sonando and p != pid and n.lower() == _exe(nombre)), None)
 
 
 # ---------------------------------------------------------------- piezas del flujo
@@ -360,6 +418,13 @@ class Escucha:
         self.captura = nueva
         self._sumar(np.zeros(max(0, int((time.monotonic() - self.t0) * HZ) - self.recibidas), np.float32))
         self.ultimo_sonido = self.recibidas  # el corte no cuenta como "sin audio"
+
+    def cambiar_a(self, pid):
+        """La app sigue abierta, pero suena por otro proceso. El silencio se sigue contando desde lo último que sonó."""
+        ultimo = self.ultimo_sonido
+        self._cerrar_captura()
+        self.reconectar(pid)
+        self.ultimo_sonido = ultimo
 
     def _cerrar_captura(self):
         try:
